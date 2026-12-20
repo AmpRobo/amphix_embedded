@@ -1,0 +1,3 @@
+mainmenu "unit system application"
+
+source "Kconfig.zephyr"
