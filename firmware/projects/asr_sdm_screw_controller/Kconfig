@@ -1,0 +1,3 @@
+mainmenu "screw controller application"
+
+source "Kconfig.zephyr"

@@ -74,8 +74,14 @@ amphix_embedded/
 │   │   ├── common/  comm/  dynamixel/  imu/
 │   │   └── interface/  led/  monitor/
 │   ├── projects/                 # 各板子的应用工程
-│   │   └── asr_sdm_screw_unit/
-│   │       ├── boards/xiao_rp2350_rp2350a_m33.overlay
+│   │   ├── asr_sdm_screw_unit/
+│   │   │   ├── boards/xiao_rp2350_rp2350a_m33.overlay
+│   │   │   ├── src/main.c
+│   │   │   ├── CMakeLists.txt
+│   │   │   ├── Kconfig
+│   │   │   └── prj.conf
+│   │   └── asr_sdm_screw_controller/     # STM32H743VIT6
+│   │       ├── boards/amprobo/asr_sdm_screw_controller/  # 自定义板级定义
 │   │       ├── src/main.c
 │   │       ├── CMakeLists.txt
 │   │       ├── Kconfig
@@ -123,4 +129,14 @@ west build -p always -b xiao_rp2350/rp2350a/m33 -s firmware/projects/asr_sdm_scr
 
 # 让板子进入烧录模式（按住 BOOT 键，再按 RESET 键），然后烧录：
 west flash --build-dir build/asr_sdm_screw_unit
+```
+
+`asr_sdm_screw_controller`（STM32H743VIT6）用的是工程内的自定义板 `boards/amprobo/asr_sdm_screw_controller`，CMakeLists 里已经把工程目录加进了 `BOARD_ROOT`：
+
+```sh
+# 编译：
+west build -p always -b asr_sdm_screw_controller -s firmware/projects/asr_sdm_screw_controller -d build/asr_sdm_screw_controller
+
+# 通过 SWD（ST-Link / J-Link）烧录，默认 runner 为 stm32cubeprogrammer，可用 -r openocd / -r jlink 切换：
+west flash --build-dir build/asr_sdm_screw_controller
 ```

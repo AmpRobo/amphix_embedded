@@ -1,0 +1,14 @@
+identifier: asr_sdm_screw_controller
+name: ASR SDM Screw Controller
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+ram: 512
+flash: 2048
+supported:
+  - gpio
+  - leds
+  - uart
+  - usbd
+  - watchdog

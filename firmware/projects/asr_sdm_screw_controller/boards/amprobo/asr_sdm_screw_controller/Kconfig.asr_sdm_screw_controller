@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config BOARD_ASR_SDM_SCREW_CONTROLLER
+	select SOC_STM32H743XX

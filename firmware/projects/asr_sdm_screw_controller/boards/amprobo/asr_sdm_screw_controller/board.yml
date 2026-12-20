@@ -1,0 +1,5 @@
+board:
+  name: asr_sdm_screw_controller
+  full_name: ASR SDM Screw Controller
+  socs:
+    - name: stm32h743xx

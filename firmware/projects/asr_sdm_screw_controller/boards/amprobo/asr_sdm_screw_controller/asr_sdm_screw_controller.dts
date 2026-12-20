@@ -1,0 +1,127 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * ASR SDM screw controller board, STM32H743VIT6 (LQFP100, 2 MB flash).
+ *
+ * Clock: HSE 25 MHz crystal -> PLL1 -> SYSCLK 480 MHz. Needs silicon rev V
+ * and VOS0; the Zephyr H7 clock driver enters VOS0 (ODEN) because Vcore is
+ * supplied by the LDO (see &pwr).
+ *
+ * Console: USART1, TX = PA9, RX = PA10, 115200 8N1.
+ * Debug:   SWD, PA13 (SWDIO) / PA14 (SWCLK).
+ * USB:     OTG_FS device, DM = PA11, DP = PA12, 48 MHz from HSI48.
+ * LEDs:    LED0 = PE0, LED1 = PE3 (active high).
+ */
+
+/dts-v1/;
+#include <st/h7/stm32h743Xi.dtsi>
+#include <st/h7/stm32h743vitx-pinctrl.dtsi>
+
+/ {
+	model = "AmpRobo ASR SDM screw controller (STM32H743VIT6)";
+	compatible = "amprobo,asr-sdm-screw-controller";
+
+	chosen {
+		zephyr,console = &usart1;
+		zephyr,shell-uart = &usart1;
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,dtcm = &dtcm;
+	};
+
+	leds: leds {
+		compatible = "gpio-leds";
+
+		sys_led0: led_0 {
+			gpios = <&gpioe 0 GPIO_ACTIVE_HIGH>;
+			label = "System LED 0 (PE0)";
+		};
+
+		sys_led1: led_1 {
+			gpios = <&gpioe 3 GPIO_ACTIVE_HIGH>;
+			label = "System LED 1 (PE3)";
+		};
+	};
+
+	aliases {
+		led0 = &sys_led0;
+		led1 = &sys_led1;
+		watchdog0 = &iwdg;
+		die-temp0 = &die_temp;
+	};
+};
+
+&clk_lsi {
+	status = "okay";
+};
+
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(25)>; /* 25 MHz crystal */
+	status = "okay";
+};
+
+/* 48 MHz kernel clock for USB OTG_FS (default USB_SEL in the SoC dtsi) */
+&clk_hsi48 {
+	status = "okay";
+};
+
+/* 25 MHz / 5 = 5 MHz ref, x192 = 960 MHz VCO */
+&pll {
+	div-m = <5>;
+	mul-n = <192>;
+	div-p = <2>; /* 480 MHz SYSCLK */
+	div-q = <8>; /* 120 MHz for SPI / FDCAN kernel clocks */
+	div-r = <2>; /* 480 MHz */
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(480)>;
+	d1cpre = <1>;  /* CPU  480 MHz */
+	hpre = <2>;    /* AHB  240 MHz */
+	d1ppre = <2>;  /* APB3 120 MHz */
+	d2ppre1 = <2>; /* APB1 120 MHz */
+	d2ppre2 = <2>; /* APB2 120 MHz */
+	d3ppre = <2>;  /* APB4 120 MHz */
+};
+
+&pwr {
+	power-supply = "ldo";
+};
+
+&usart1 {
+	pinctrl-0 = <&usart1_tx_pa9 &usart1_rx_pa10>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	status = "okay";
+};
+
+/*
+ * USB OTG_FS, full-speed device. VBUS sensing is not used (the STM32 UDC
+ * driver leaves it disabled), so PA9 stays free for USART1 TX.
+ */
+zephyr_udc0: &usbotg_fs {
+	pinctrl-0 = <&usb_otg_fs_dm_pa11 &usb_otg_fs_dp_pa12>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&rng {
+	status = "okay";
+};
+
+&adc12_common {
+	st,adc-clock-source = "SYNC";
+	st,adc-prescaler = <4>;
+	status = "okay";
+};
+
+&die_temp {
+	status = "okay";
+};
+
+&iwdg1 {
+	status = "okay";
+};

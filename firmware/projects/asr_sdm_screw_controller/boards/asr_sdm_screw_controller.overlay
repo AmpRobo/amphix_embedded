@@ -1,0 +1,25 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Application overlay for the ASR SDM screw controller board.
+ *
+ * Console and shell move from USART1 to a USB CDC ACM serial port on the
+ * OTG_FS device (PA11 = DM, PA12 = DP). USART1 (PA9/PA10) stays enabled in
+ * the board devicetree and can be used for other purposes.
+ */
+
+/* USB CDC ACM device (console + shell) */
+&zephyr_udc0 {
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+		/* Default Zephyr CDC ACM UART TX FIFO is 1024 bytes. */
+		tx-fifo-size = <2048>;
+	};
+};
+
+/ {
+	chosen {
+		zephyr,console = &cdc_acm_uart0;
+		zephyr,shell-uart = &cdc_acm_uart0;
+	};
+};
