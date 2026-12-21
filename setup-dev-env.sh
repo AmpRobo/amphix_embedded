@@ -9,20 +9,18 @@
 #                  pinned in REPOS below, west init/update, Zephyr Python
 #                  requirements, west zephyr-export, latest sdk-ng SDK (or --sdk-version),
 #                  checksum verify (archive deleted after extraction), then
-#                  <workspace>/env.sh, sourced from ~/.bashrc (unless
-#                  --no-bashrc). Linux + apt only.
+#                  <workspace>/env.sh. Linux + apt only.
 #
 # Safe to re-run.
 
 # --- AmphiX Forge Provision form ---------------------------------------------
 # @title       amphix_embedded development environment
 # @description Installs the Zephyr workspace, west modules and Zephyr SDK for this repository (Linux + apt).
-# @description apt uses sudo: the app asks for the password. New terminals load zephyr_sdk/env.sh from ~/.bashrc; in an open one run: source zephyr_sdk/env.sh
+# @description apt uses sudo: the app asks for the password. Afterwards run: source .venv/bin/activate && source zephyr_sdk/env.sh
 #
 # @command zephyr-setup "Install Zephyr workspace + SDK" -- Venv, west workspace, Zephyr requirements, SDK and zephyr_sdk/env.sh
 #
 # @option skip_apt      bool   "Skip apt packages"      false        for:zephyr-setup arg:--skip-apt -- Use when the system dependencies are already installed (no sudo needed)
-# @option no_bashrc     bool   "Do not edit ~/.bashrc"  false        for:zephyr-setup arg:--no-bashrc -- By default ~/.bashrc sources env.sh, so new terminals are ready to build
 # @option zephyr_ref    string "Zephyr git ref"                      for:zephyr-setup arg:--zephyr-ref -- Branch or tag, e.g. main or v4.3.0; empty = version pinned in REPOS in this script
 # @option sdk_version   string "Zephyr SDK version"                  for:zephyr-setup arg:--sdk-version -- e.g. 0.17.0; empty = latest sdk-ng release on GitHub
 # @option workspace_dir string "Workspace directory"    zephyr_sdk    for:zephyr-setup arg:--workspace-dir -- Relative to the repository root
@@ -53,8 +51,6 @@ SDK_NG_API_LATEST="https://api.github.com/repos/zephyrproject-rtos/sdk-ng/releas
 SDK_ARCHIVE_SUFFIX="_linux-x86_64_gnu.tar.xz"
 SDK_TOOLCHAIN="arm-zephyr-eabi"
 HTTP_TIMEOUT_SEC=120
-BASHRC_BEGIN="# >>> amphix_embedded zephyr env >>>"
-BASHRC_END="# <<< amphix_embedded zephyr env <<<"
 
 APT_PACKAGES=(
   git
@@ -147,7 +143,6 @@ Options:
   --sdk-version VER      Pin Zephyr SDK to this version (e.g. 0.16.5).
                          Default: latest published sdk-ng release (from GitHub).
   --skip-apt             Skip apt dependency installation.
-  --no-bashrc            Do not add 'source <workspace>/env.sh' to ~/.bashrc.
   --zephyr-ref REF       Git ref for the zephyr repository (branch or tag), e.g.
                          main or v4.3.0. Overrides the version pinned in
                          REPOS in this script. Default: use REPOS.
@@ -373,28 +368,6 @@ EOF
   ENV_SH="$env_sh"
 }
 
-# Make ~/.bashrc source env.sh, in a marked block that a re-run replaces (so
-# there is only ever one, pointing at the current workspace). It sources the
-# file rather than copying it, so it stays right when env.sh is regenerated.
-install_bashrc_hook() {
-  local env_sh="$1" bashrc="$HOME/.bashrc" tmp
-  step "~/.bashrc"
-  touch "$bashrc"
-  tmp="$(mktemp)"
-  awk -v b="$BASHRC_BEGIN" -v e="$BASHRC_END" \
-    '$0 == b { skip = 1; next } $0 == e { skip = 0; next } !skip' "$bashrc" >"$tmp"
-  {
-    printf '%s\n' "$BASHRC_BEGIN"
-    printf '# Added by setup-dev-env.sh zephyr-setup; delete this block to undo.\n'
-    printf '[ -f %q ] && source %q\n' "$env_sh" "$env_sh"
-    printf '%s\n' "$BASHRC_END"
-  } >>"$tmp"
-  # Write in place, so permissions and a symlinked ~/.bashrc are kept.
-  cat "$tmp" >"$bashrc"
-  rm -f "$tmp"
-  ok "~/.bashrc sources $env_sh"
-}
-
 # ------------------------------------------------------------------ commands
 
 cmd_zephyr_setup() {
@@ -403,7 +376,6 @@ cmd_zephyr_setup() {
   local sdk_version=""
   local zephyr_ref=""
   local skip_apt=0
-  local no_bashrc=0
 
   need_value() { [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value (see --help)"; }
   while [[ $# -gt 0 ]]; do
@@ -417,7 +389,6 @@ cmd_zephyr_setup() {
       --zephyr-ref)      need_value "$@"; zephyr_ref="$2"; shift ;;
       --zephyr-ref=*)    zephyr_ref="${1#*=}" ;;
       --skip-apt)        skip_apt=1 ;;
-      --no-bashrc)       no_bashrc=1 ;;
       -h|--help)         usage_zephyr_setup; return 0 ;;
       *)                 usage_zephyr_setup >&2; die "Unknown option for zephyr-setup: $1" ;;
     esac
@@ -462,19 +433,12 @@ cmd_zephyr_setup() {
   write_env_sh "$workspace_dir" "$SDK_DIR" "$venv_dir"
   ok "Wrote $ENV_SH"
 
-  local load_hint
-  if ((no_bashrc)); then
-    load_hint="In every new terminal run: source ${ENV_SH}"
-  else
-    install_bashrc_hook "$ENV_SH"
-    load_hint="New terminals load ${ENV_SH} automatically. In this one run: source ${ENV_SH}"
-  fi
-
   cat <<EOF
 
 Installation completed.
-${load_hint}
-Then build with:
+Next commands:
+  source ${venv_dir}/bin/activate
+  source ${ENV_SH}
   west build -p always -b ${DEFAULT_BOARD} -s ${DEFAULT_APP_PATH} -d ${DEFAULT_APP_BUILD_PATH}
 EOF
 }

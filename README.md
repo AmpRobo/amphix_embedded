@@ -29,7 +29,6 @@ cd amphix_embedded
 | `--workspace-dir DIR` | west 工作区目录 | `zephyr_sdk` |
 | `--venv-dir DIR` | Python 虚拟环境目录 | `.venv` |
 | `--skip-apt` | 跳过 apt 安装 | 关 |
-| `--no-bashrc` | 不修改 `~/.bashrc` | 关 |
 
 相对路径都以仓库根目录为基准。完整说明见：
 
@@ -49,16 +48,6 @@ cd amphix_embedded
 6. 执行 `west zephyr-export`（依赖上一步的 Python 包，必须放在它之后）
 7. 下载 Zephyr SDK，校验 sha256，解压后**自动删除压缩包**（约 2 GB），并安装 `arm-zephyr-eabi` 工具链和 host tools
 8. 生成环境脚本 `<workspace>/env.sh`
-9. 在 `~/.bashrc` 末尾写入一段加载 `env.sh` 的区块（`--no-bashrc` 时跳过），之后新开的终端会自动加载环境
-
-写入 `~/.bashrc` 的区块如下（路径为实际工作区的绝对路径）。重复运行脚本只会替换这一段，不会重复追加；想撤销的话直接删除这一段即可：
-
-```sh
-# >>> amphix_embedded zephyr env >>>
-# Added by setup-dev-env.sh zephyr-setup; delete this block to undo.
-[ -f /path/to/amphix_embedded/zephyr_sdk/env.sh ] && source /path/to/amphix_embedded/zephyr_sdk/env.sh
-# <<< amphix_embedded zephyr env <<<
-```
 
 ### 注意事项
 
@@ -115,15 +104,13 @@ amphix_embedded/
 其中 `.venv/`、`zephyr_sdk/` 和 `build/` 是本地安装或构建时生成的目录，已加入 `.gitignore`。
 
 ## Development and Compilation
-以下命令都在仓库根目录 `amphix_embedded/` 下执行。
-
-安装脚本已经在 `~/.bashrc` 中加载 `env.sh`，新开的终端可以直接编译（`env.sh` 会把 `.venv/bin` 加进 `PATH`，不需要再 `source .venv/bin/activate`）。只有运行安装脚本的那个终端，或者用了 `--no-bashrc` 时，才需要手动加载：
+以下命令都在仓库根目录 `amphix_embedded/` 下执行。如果安装时用 `--workspace-dir` 改了工作区位置，请把 `zephyr_sdk/env.sh` 换成对应的路径（例如 `firmware/zephyr_sdk/env.sh`）。
 
 ```sh
-source zephyr_sdk/env.sh   # 用 --workspace-dir 改过位置时换成对应路径，如 firmware/zephyr_sdk/env.sh
-```
+# 每次打开新终端都要重新加载环境：
+source .venv/bin/activate
+source zephyr_sdk/env.sh
 
-```sh
 # 编译：
 west build -p always -b xiao_rp2350/rp2350a/m33 -s firmware/projects/asr_sdm_screw_unit -d build/asr_sdm_screw_unit
 
