@@ -64,7 +64,7 @@ amphix_embedded/
 │   │   └── interface/  led/  monitor/
 │   ├── projects/                 # 各板子的应用工程
 │   │   ├── asr_sdm_screw_unit/
-│   │   │   ├── boards/xiao_rp2350_rp2350a_m33.overlay
+│   │   │   ├── boards/xiao_rp2350_rp2350a_m33_0.overlay
 │   │   │   ├── src/main.c
 │   │   │   ├── CMakeLists.txt
 │   │   │   ├── Kconfig
@@ -112,7 +112,7 @@ source .venv/bin/activate
 source zephyr_sdk/env.sh
 
 # 编译：
-west build -p always -b xiao_rp2350/rp2350a/m33 -s firmware/projects/asr_sdm_screw_unit -d build/asr_sdm_screw_unit
+west build -p always -b xiao_rp2350/rp2350a/m33_0 -s firmware/projects/asr_sdm_screw_unit -d build/asr_sdm_screw_unit
 
 # 让板子进入烧录模式（按住 BOOT 键，再按 RESET 键），然后烧录：
 west flash --build-dir build/asr_sdm_screw_unit

@@ -43,7 +43,7 @@ REPOS=(
 
 DEFAULT_WORKSPACE_DIR="zephyr_sdk"
 DEFAULT_VENV_DIR=".venv"
-DEFAULT_BOARD="xiao_rp2350/rp2350a/m33"
+DEFAULT_BOARD="xiao_rp2350/rp2350a/m33_0"
 DEFAULT_APP_PATH="firmware/projects/asr_sdm_screw_unit"
 DEFAULT_APP_BUILD_PATH="build/asr_sdm_screw_unit"
 SDK_RELEASE_BASE="https://github.com/zephyrproject-rtos/sdk-ng/releases/download"
