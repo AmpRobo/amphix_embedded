@@ -3,7 +3,7 @@
  * BLDC hardware definition for an STM32H743 controller with an external
  * DRV8323H power stage (three low-side shunts, no hall sensors or encoder).
  *
- * Everything that depends on the power stage comes from the "asr,bldc-motor"
+ * Everything that depends on the power stage comes from the "bldc-motor"
  * devicetree node.
  */
 
@@ -14,7 +14,7 @@
 #include <zephyr/devicetree/gpio.h>
 #include <zephyr/sys/util.h>
 
-#define BLDC_MOTOR_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(asr_bldc_motor)
+#define BLDC_MOTOR_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(bldc_motor)
 
 #define HW_NAME CONFIG_ASR_BLDC_HW_NAME
 

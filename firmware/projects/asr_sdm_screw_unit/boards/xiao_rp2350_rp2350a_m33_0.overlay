@@ -54,7 +54,7 @@
 	status = "okay";
 
 	dynamixel0: dynamixel0 {
-		compatible = "asr,dynamixel-rs485";
+		compatible = "dynamixel-rs485";
 		status = "okay";
 		dir-gpios = <&xiao_d 2 GPIO_ACTIVE_HIGH>; /* D2 = GP28 */
 		servo-id = <1>;

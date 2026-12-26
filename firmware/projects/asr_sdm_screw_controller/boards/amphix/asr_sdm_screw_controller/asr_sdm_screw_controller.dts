@@ -23,7 +23,7 @@
 
 / {
 	model = "AmpRobo ASR SDM screw controller (STM32H743VIT6)";
-	compatible = "amprobo,asr-sdm-screw-controller";
+	compatible = "asr-sdm-screw-controller";
 
 	chosen {
 		zephyr,console = &usart3;

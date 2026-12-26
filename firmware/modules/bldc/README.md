@@ -60,7 +60,7 @@ ADC 通道写在 `src/hw/hw_asr_h7.c` 里，改引脚时要同时改这个文件
 
 ## 功率级参数
 
-写在 `asr,bldc-motor` 节点中，说明见 `zephyr/dts/bindings/motor/asr,bldc-motor.yaml`。**采样电阻、放大倍数、分压电阻或极性填错，会使所有电流和电压保护失准。**
+写在 `bldc-motor` 节点中，说明见 `zephyr/dts/bindings/motor/bldc-motor.yaml`。**采样电阻、放大倍数、分压电阻或极性填错，会使所有电流和电压保护失准。**
 
 `max-current-milliamps` 是电机电流上限，目前为 2 A。它既是默认值，也是 CAN 和 Flash 中的参数不能超过的硬上限；瞬时电流超过它的 1.5 倍（3 A）时报过流故障。
 
@@ -134,7 +134,7 @@ PID、限温等其他参数不能在线修改，要改 `src/hw/hw_asr_h7.h` 中�
 
 ## 上电调试步骤
 
-1. 对照功率板原理图核对 `asr,bldc-motor` 节点的每个属性。
+1. 对照功率板原理图核对 `bldc-motor` 节点的每个属性。
 2. 保持 `CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE=n` 烧录，执行 `bldc status`，确认母线电压与万用表一致。
 3. 不接电机，确认 EN_GATE 为低，拉低 nFAULT 后报 `FAULT_CODE_DRV`。接着驱动板但没给它供电时，nFAULT 可能被没电的上拉电阻 R10 拉低，此时报故障不说明问题。
 4. 设 `CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE=y`，**用限流电源、不接电机**，执行 `bldc enable`，再用 `bldc foc_openloop_duty 0.1 500` 输出 PWM（1 s 后自动停止），用示波器确认同一相高低边互补、死区足够、拉低 nFAULT 时输出立即关断。

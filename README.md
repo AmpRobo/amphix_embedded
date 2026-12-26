@@ -70,7 +70,7 @@ amphix_embedded/
 │   │   │   ├── Kconfig
 │   │   │   └── prj.conf
 │   │   └── asr_sdm_screw_controller/     # STM32H743VIT6
-│   │       ├── boards/amprobo/asr_sdm_screw_controller/  # 自定义板级定义
+│   │       ├── boards/amphix/asr_sdm_screw_controller/  # 自定义板级定义
 │   │       ├── src/main.c
 │   │       ├── CMakeLists.txt
 │   │       ├── Kconfig
@@ -118,7 +118,7 @@ west build -p always -b xiao_rp2350/rp2350a/m33_0 -s firmware/projects/asr_sdm_s
 west flash --build-dir build/asr_sdm_screw_unit
 ```
 
-`asr_sdm_screw_controller`（STM32H743VIT6）用的是工程内的自定义板 `boards/amprobo/asr_sdm_screw_controller`，CMakeLists 里已经把工程目录加进了 `BOARD_ROOT`：
+`asr_sdm_screw_controller`（STM32H743VIT6）用的是工程内的自定义板 `boards/amphix/asr_sdm_screw_controller`，CMakeLists 里已经把工程目录加进了 `BOARD_ROOT`：
 
 ```sh
 # 编译：

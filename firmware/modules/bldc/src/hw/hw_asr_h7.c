@@ -38,7 +38,7 @@
 
 LOG_MODULE_DECLARE(bldc, CONFIG_ASR_BLDC_LOG_LEVEL);
 
-BUILD_ASSERT(DT_NODE_EXISTS(BLDC_MOTOR_NODE), "No enabled asr,bldc-motor devicetree node");
+BUILD_ASSERT(DT_NODE_EXISTS(BLDC_MOTOR_NODE), "No enabled bldc-motor devicetree node");
 BUILD_ASSERT(DT_PROP(BLDC_RCC_NODE, d2ppre1) <= 2 && DT_PROP(BLDC_RCC_NODE, d2ppre2) <= 2,
 	     "The timers do not run at the AHB clock");
 /* The ADC clock is AHB / 4, divided by 2 again in the ADC */
@@ -404,7 +404,7 @@ void hw_gate_enable(void)
 	(void)gpio_pin_set_dt(&m_en_gate, 1);
 	k_sleep(K_MSEC(DRV_WAKE_MS));
 #else
-	LOG_WRN("Gate driver is off: check the asr,bldc-motor node, then set "
+	LOG_WRN("Gate driver is off: check the bldc-motor node, then set "
 		"CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE=y");
 #endif
 	bldc_hw_outputs_enable();

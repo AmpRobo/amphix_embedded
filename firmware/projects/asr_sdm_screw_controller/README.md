@@ -2,7 +2,7 @@
 
 ASR SDM 螺杆控制器固件，基于 Zephyr（v4.5），MCU 为 **STM32H743VIT6**（Cortex-M7，LQFP100，2 MB Flash，1 MB RAM）。
 
-Zephyr 上游没有这颗芯片对应的板子，所以工程里自带一个自定义板 `asr_sdm_screw_controller`，放在 `boards/amprobo/asr_sdm_screw_controller/`。`CMakeLists.txt` 已经把工程目录加进 `BOARD_ROOT`，编译时直接用 `-b asr_sdm_screw_controller`。
+Zephyr 上游没有这颗芯片对应的板子，所以工程里自带一个自定义板 `asr_sdm_screw_controller`，放在 `boards/amphix/asr_sdm_screw_controller/`。`CMakeLists.txt` 已经把工程目录加进 `BOARD_ROOT`，编译时直接用 `-b asr_sdm_screw_controller`。
 
 ## 硬件配置
 
@@ -24,7 +24,7 @@ Zephyr 上游没有这颗芯片对应的板子，所以工程里自带一个自�
 | LED1（`led1`） | PE3，高电平点亮，有故障时按 BLDC 故障码闪烁对应次数 |
 | 其他已启用 | IWDG 看门狗（BLDC 使用）、RNG |
 
-板级设备树（`boards/amprobo/...`）里的默认控制台是 USART3（J3）；应用层 overlay `boards/asr_sdm_screw_controller.overlay` 把 console 和 shell 改到 USB CDC ACM。想换回 USART3，删掉 overlay 里的 `chosen` 即可。
+板级设备树（`boards/amphix/...`）里的默认控制台是 USART3（J3）；应用层 overlay `boards/asr_sdm_screw_controller.overlay` 把 console 和 shell 改到 USB CDC ACM。想换回 USART3，删掉 overlay 里的 `chosen` 即可。
 
 USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `ASR SDM Screw Controller`，VID/PID 用的是 Zephyr 默认的 `0x2fe3:0x0004`，只能用于开发测试，量产前需要换成自己的 VID/PID。
 
@@ -71,7 +71,7 @@ BLDC 模块是 GPL-3.0-or-later，本工程编译出的固件对外分发时要�
 
 ```sh
 asr_sdm_screw_controller/
-├── boards/amprobo/asr_sdm_screw_controller/   # 自定义板级定义
+├── boards/amphix/asr_sdm_screw_controller/    # 自定义板级定义
 │   ├── asr_sdm_screw_controller.dts           # 设备树：时钟、串口、LED、USB 等
 │   ├── asr_sdm_screw_controller_defconfig     # 板级默认 Kconfig
 │   ├── asr_sdm_screw_controller.yaml          # twister 元数据

@@ -3,7 +3,7 @@
 config ASR_BLDC
 	bool "BLDC motor controller"
 	depends on SOC_STM32H743XX
-	depends on DT_HAS_ASR_BLDC_MOTOR_ENABLED
+	depends on DT_HAS_BLDC_MOTOR_ENABLED
 	depends on !ADC
 	depends on CPU_HAS_FPU && FPU
 	depends on CAN && GPIO && PINCTRL
@@ -30,7 +30,7 @@ config ASR_BLDC_GATE_DRIVER_ENABLE
 	bool "Allow the gate driver to be switched on"
 	help
 	  Without this option the ENABLE pin of the gate driver stays low and the
-	  motor cannot be driven. Enable it after the values in the asr,bldc-motor
+	  motor cannot be driven. Enable it after the values in the bldc-motor
 	  devicetree node were checked against the schematic of the power stage,
 	  and only as part of the bring-up steps in the README of this module.
 

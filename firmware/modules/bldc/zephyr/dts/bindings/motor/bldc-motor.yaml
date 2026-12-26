@@ -7,7 +7,7 @@ description: |
   inputs listed in src/hw/hw_asr_h7.c. The properties describe the power
   stage. Wrong values make the current measurement and all current limits wrong.
 
-compatible: "asr,bldc-motor"
+compatible: "bldc-motor"
 
 include: [base.yaml, pinctrl-device.yaml]
 

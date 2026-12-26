@@ -33,7 +33,7 @@
 	 * before CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE is set.
 	 */
 	bldc_motor: bldc-motor {
-		compatible = "asr,bldc-motor";
+		compatible = "bldc-motor";
 		pinctrl-0 = <&tim1_ch1_pe9 &tim1_ch1n_pe8
 			     &tim1_ch2_pe11 &tim1_ch2n_pe10
 			     &tim1_ch3_pe13 &tim1_ch3n_pe12

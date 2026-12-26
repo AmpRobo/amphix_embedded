@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define DT_DRV_COMPAT asr_dynamixel_rs485
+#define DT_DRV_COMPAT dynamixel_rs485
 
 #include <asr/dynamixel.h>
 
@@ -61,10 +61,10 @@ struct asr_dynamixel_driver_api {
 				   int32_t *max_pos);
 };
 
-BUILD_ASSERT(DT_HAS_COMPAT_STATUS_OKAY(asr_dynamixel_rs485),
-	     "CONFIG_ASR_DYNAMIXEL requires an asr,dynamixel-rs485 node");
+BUILD_ASSERT(DT_HAS_COMPAT_STATUS_OKAY(dynamixel_rs485),
+	     "CONFIG_ASR_DYNAMIXEL requires a dynamixel-rs485 node");
 
-#define ASR_DYNAMIXEL_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(asr_dynamixel_rs485)
+#define ASR_DYNAMIXEL_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(dynamixel_rs485)
 
 static const struct device *const asr_dynamixel_dev =
 	DEVICE_DT_GET(ASR_DYNAMIXEL_NODE);

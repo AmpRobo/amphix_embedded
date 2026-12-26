@@ -2,7 +2,7 @@
 
 description: ASR single-servo Dynamixel RS-485 device
 
-compatible: "asr,dynamixel-rs485"
+compatible: "dynamixel-rs485"
 
 include: uart-device.yaml
 
