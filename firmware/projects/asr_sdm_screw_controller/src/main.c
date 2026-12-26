@@ -3,42 +3,44 @@
  *
  * ASR SDM screw controller application (STM32H743VIT6).
  *
- * System LEDs (board devicetree aliases):
- *   led0 (PE0): heartbeat, toggles every SCREW_CONTROLLER_HEARTBEAT_MS
- *   led1 (PE3): steady on once the application is running
+ * Starts the BLDC motor controller (firmware/modules/bldc) and logs its state.
+ * The motor is commanded over CAN or with the functions in asr/bldc.h, after motor
+ * control was enabled over CAN, with the shell command "bldc enable" on the USB
+ * console or with bldc_enable(). It is disabled after a reset.
+ *
+ * System LEDs, driven by the BLDC module:
+ *   led0 (PE0): dim when idle, bright while the motor is driven
+ *   led1 (PE3): blinks the BLDC fault code, off without a fault
  */
 
-#include <zephyr/device.h>
-#include <zephyr/drivers/gpio.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <asr/bldc.h>
+
 LOG_MODULE_REGISTER(screw_controller, LOG_LEVEL_INF);
 
-#define SCREW_CONTROLLER_HEARTBEAT_MS 500U
+#define SCREW_CONTROLLER_POLL_MS 100
 
-static const struct gpio_dt_spec heartbeat_led = GPIO_DT_SPEC_GET(DT_ALIAS(led0), gpios);
-static const struct gpio_dt_spec run_led = GPIO_DT_SPEC_GET(DT_ALIAS(led1), gpios);
-
-static int sys_led_init(const struct gpio_dt_spec *led, gpio_flags_t flags)
+static void log_fault_change(const struct bldc_status *status, int *last_fault)
 {
-	int ret;
-
-	if (!gpio_is_ready_dt(led)) {
-		return -ENODEV;
+	if (status->fault == *last_fault) {
+		return;
 	}
+	*last_fault = status->fault;
 
-	ret = gpio_pin_configure_dt(led, flags);
-	if (ret < 0) {
-		return ret;
+	if (status->fault == 0) {
+		LOG_INF("Fault cleared");
+	} else {
+		LOG_ERR("%s, supply %d mV", bldc_fault_name(status->fault),
+			(int)(status->input_voltage * 1000.0f));
 	}
-
-	return 0;
 }
 
 int main(void)
 {
-	bool heartbeat_ok;
+	struct bldc_status status;
+	int last_fault = 0;
 	int ret;
 
 	LOG_INF("==========================================");
@@ -47,22 +49,21 @@ int main(void)
 		(unsigned int)CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC);
 	LOG_INF("==========================================");
 
-	ret = sys_led_init(&heartbeat_led, GPIO_OUTPUT_INACTIVE);
-	heartbeat_ok = (ret == 0);
-	if (!heartbeat_ok) {
-		LOG_WRN("Heartbeat LED (led0) init failed: %d", ret);
+	if (!IS_ENABLED(CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE)) {
+		LOG_WRN("Gate driver locked (CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE=n)");
 	}
 
-	ret = sys_led_init(&run_led, GPIO_OUTPUT_ACTIVE);
+	ret = bldc_init();
 	if (ret < 0) {
-		LOG_WRN("Run LED (led1) init failed: %d", ret);
+		LOG_ERR("Motor controller did not start: %d", ret);
+		return 0;
 	}
 
 	while (true) {
-		k_sleep(K_MSEC(SCREW_CONTROLLER_HEARTBEAT_MS));
-		if (heartbeat_ok) {
-			gpio_pin_toggle_dt(&heartbeat_led);
+		if (bldc_get_status(&status) == 0) {
+			log_fault_change(&status, &last_fault);
 		}
+		k_sleep(K_MSEC(SCREW_CONTROLLER_POLL_MS));
 	}
 
 	return 0;

@@ -14,33 +14,58 @@ Zephyr 上游没有这颗芯片对应的板子，所以工程里自带一个自�
 | PLL1_Q | 120 MHz（SPI / FDCAN 内核时钟） |
 | 内核电源 | LDO 供电，Zephyr 时钟驱动自动进入 VOS0 |
 | 控制台 / shell | USB CDC ACM 虚拟串口（`cdc_acm_uart0`），在 `boards/asr_sdm_screw_controller.overlay` 中指定 |
-| USART1 | TX = PA9，RX = PA10，115200 8N1，已启用但不再作为控制台 |
+| USART3 | J3，TX = PB10，RX = PB11，115200 8N1，已启用但不再作为控制台 |
 | 调试接口 | SWD，PA13（SWDIO）/ PA14（SWCLK） |
-| USB | OTG_FS 全速 device（`zephyr_udc0`），DM = PA11，DP = PA12，时钟来自 HSI48（48 MHz），不使用 VBUS 检测，枚举为 CDC ACM 串口 |
-| LED0（`led0`） | PE0，高电平点亮，心跳指示 |
-| LED1（`led1`） | PE3，高电平点亮，运行指示 |
-| 其他已启用 | IWDG 看门狗、RNG、片内温度传感器（ADC12） |
+| USB | OTG_FS 全速 device（`zephyr_udc0`），DM = PA11，DP = PA12，时钟来自 HSI48（48 MHz），不使用 VBUS 检测，枚举为一个 CDC ACM 串口（控制台） |
+| CAN | FDCAN1，RX = PD0，TX = PD1，收发器 TCAN334G（STB = PD3），默认 500 kbit/s |
+| 电机功率级 | J8 外接 DRV8323H 驱动板（`hardware/boards/asr_sdm_screw_driver`），引脚见 [bldc 模块 README](../../modules/bldc/README.md) |
+| 参数存储 | Flash bank 2 末尾 256 KB（`bldc_storage_partition`）；固件只能放在 bank 1 的 1 MB 内 |
+| LED0（`led0`） | PE0，高电平点亮，待机时暗，驱动电机时亮 |
+| LED1（`led1`） | PE3，高电平点亮，有故障时按 BLDC 故障码闪烁对应次数 |
+| 其他已启用 | IWDG 看门狗（BLDC 使用）、RNG |
 
-板级设备树（`boards/amprobo/...`）里的默认控制台仍是 USART1；应用层 overlay `boards/asr_sdm_screw_controller.overlay` 把 console 和 shell 改到 USB CDC ACM。想换回 USART1，删掉 overlay 里的 `chosen` 即可。
+板级设备树（`boards/amprobo/...`）里的默认控制台是 USART3（J3）；应用层 overlay `boards/asr_sdm_screw_controller.overlay` 把 console 和 shell 改到 USB CDC ACM。想换回 USART3，删掉 overlay 里的 `chosen` 即可。
 
 USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `ASR SDM Screw Controller`，VID/PID 用的是 Zephyr 默认的 `0x2fe3:0x0004`，只能用于开发测试，量产前需要换成自己的 VID/PID。
 
 ### 注意事项
 
-- **480 MHz 只能跑在 rev V 芯片上**。rev Y 最高 400 MHz，芯片丝印上的版本代码为 `V` 或 `Y`。如果用的是 rev Y，把设备树里 `&pll` 的 `mul-n` 改成 `160`，`&rcc` 的 `clock-frequency` 改成 `DT_FREQ_M(400)`。
+- **必须使用 rev V 芯片**（芯片丝印上的版本代码为 `V`）。rev Y 最高只能跑 400 MHz，ADC 时钟也不同，电机控制会拒绝启动。
 - 板上如果用的是有源晶振而不是无源晶振，需要在 `&clk_hse` 里加上 `hse-bypass;`。
 - PC 上识别不到 USB 设备时，先检查晶振频率和设备树里的配置是否一致（时钟错了 USB 也起不来）。
 - 启动时等待 1 秒（`CONFIG_BOOT_DELAY=1000`）让 USB 先完成枚举。串口终端打开得比这晚的话，会看不到最前面的启动日志。
-- USB 没有使用 VBUS 检测，PA9 仍然作为 USART1 TX。如果 DP（PA12）上没有 1.5 kΩ 外部上拉也没关系，OTG_FS 内部自带上拉。
+- USB 没有使用 VBUS 检测，PA9 在板上悬空。如果 DP（PA12）上没有 1.5 kΩ 外部上拉也没关系，OTG_FS 内部自带上拉。
 - LED 如果是低电平点亮（阴极接 MCU 引脚），把设备树里的 `GPIO_ACTIVE_HIGH` 改成 `GPIO_ACTIVE_LOW`。
 
 ## 应用功能
 
-`src/main.c` 目前只做最基本的启动验证：
+`src/main.c` 启动 [BLDC 电机控制模块](../../modules/bldc/README.md)，并在控制台打印故障变化。电机可以用两种方式控制：
 
-1. 在 USB CDC ACM 串口上打印启动信息（板名、CPU 频率）
-2. LED1（PE3）上电后常亮，表示应用已经在运行
-3. LED0（PE0）每 500 ms 翻转一次，作为心跳
+- CAN：FDCAN1，500 kbit/s，报文格式见 [CAN 协议](../../modules/bldc/CAN_PROTOCOL.md)
+- 代码：调用 `asr/bldc.h` 中的函数
+
+参数辨识、状态查看等调试操作在 USB 控制台的 shell 中进行，输入 `bldc help` 查看命令。
+
+### 驱动电机之前
+
+门驱动默认锁定（`CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE=n`），电机不会转。解锁前按 [上电调试步骤](../../modules/bldc/README.md#上电调试步骤) 操作。
+
+功率级参数在 `boards/asr_sdm_screw_controller.overlay` 的 `bldc_motor` 节点里，已按驱动板原理图 Rev A 填写，**尚未在实物上验证**：
+
+| 参数 | 值 | 依据 |
+| --- | --- | --- |
+| 采样电阻 / 放大倍数 | 2 mΩ / 20 V/V | R20–R22；GAIN 悬空。线性量程 ±35 A |
+| 母线、相电压分压 | 82 kΩ / 10 kΩ | R26–R33。ADC 满量程 30.4 V |
+| MOSFET 温度 | NTC 10 kΩ，B 3450，接 3.3 V | R34、R35。80 °C 开始限流，100 °C 停机 |
+| 电机电流上限 | 2 A（3 A 报过流故障） | 按电机设定。功率级本身可到 20 A：采样电阻 1 W；MOSFET 高温时 VDS 过流保护约 26 A 触发，**未做温升测试** |
+| 电压范围 | 10–28 V | 按 24 V 供电选取，必须低于 ADC 满量程 |
+| 死区 | 500 ns | 门驱动关断电流 240 mA，MOSFET 栅极电荷约 27 nC |
+
+**驱动板母线（J2）不能超过 28 V。** 驱动板降压芯片最高 36 V、MOSFET 耐压 40 V，而主控板 J6 的 VIN 允许 9–48 V，两者不能直接共用 28 V 以上的电源。
+
+### 许可证
+
+BLDC 模块是 GPL-3.0-or-later，本工程编译出的固件对外分发时要遵守 GPLv3。
 
 ## 目录结构
 
@@ -54,7 +79,7 @@ asr_sdm_screw_controller/
 │   ├── board.cmake                            # 烧录 runner 配置
 │   ├── Kconfig.asr_sdm_screw_controller
 │   └── support/openocd.cfg
-├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：console 改到 USB CDC ACM
+├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数
 ├── src/main.c
 ├── CMakeLists.txt
 ├── Kconfig
@@ -86,5 +111,6 @@ picocom /dev/ttyACM0
 
 ## 待完成
 
-- 补充其余外设（RS-485、IMU、CAN 等）的引脚配置
+- 在真实硬件上验证电机控制和功率级参数
+- 补充其余外设（RS-485、IMU 等）的引脚配置
 - 根据需要接入 `firmware/modules/` 下的复用模块

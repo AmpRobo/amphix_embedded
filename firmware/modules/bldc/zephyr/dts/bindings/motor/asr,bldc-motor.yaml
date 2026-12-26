@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+description: |
+  Motor power stage controlled by the BLDC module (firmware/modules/bldc).
+
+  The pins and ADC channels are fixed: TIM1 for the PWM signals, and the ADC
+  inputs listed in src/hw/hw_asr_h7.c. The properties describe the power
+  stage. Wrong values make the current measurement and all current limits wrong.
+
+compatible: "asr,bldc-motor"
+
+include: [base.yaml, pinctrl-device.yaml]
+
+properties:
+  pinctrl-0:
+    required: true
+
+  pinctrl-names:
+    required: true
+
+  en-gate-gpios:
+    type: phandle-array
+    required: true
+    description: ENABLE input of the gate driver.
+
+  fault-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      nFAULT output of the gate driver, active low. The same pin has to be
+      configured as the TIM1 break input in pinctrl-0.
+
+  shunt-micro-ohms:
+    type: int
+    required: true
+    description: Resistance of one low-side shunt in micro-ohms.
+
+  current-sense-gain:
+    type: int
+    required: true
+    enum: [5, 10, 20, 40]
+    description: Amplifier gain in V/V, set with the GAIN pin of the DRV8323H.
+
+  current-sense-inverted:
+    type: boolean
+    description: |
+      Set this if the amplifier output rises when current flows from the motor
+      phase through the low-side MOSFET to ground. Not needed for a DRV8323H
+      with SPx on the MOSFET side of the shunt: its output falls.
+
+  vbus-divider-ohms:
+    type: array
+    required: true
+    description: Supply voltage divider, <R-to-supply R-to-ground>.
+
+  phase-divider-ohms:
+    type: array
+    required: true
+    description: Phase voltage dividers, <R-to-phase R-to-ground>.
+
+  dead-time-ns:
+    type: int
+    required: true
+    description: |
+      Dead time of the TIM1 outputs. The DRV8323H adds its own dead time.
+
+  max-current-milliamps:
+    type: int
+    required: true
+    description: |
+      Motor current limit. It is the default, and a configuration that is stored
+      or received over CAN cannot exceed it. The overcurrent fault trips at 1.5
+      times this value.
+
+  min-voltage-millivolts:
+    type: int
+    required: true
+    description: Lowest supply voltage the motor may run at.
+
+  max-voltage-millivolts:
+    type: int
+    required: true
+    description: Highest supply voltage the motor may run at.
+
+  fet-ntc:
+    type: array
+    description: |
+      MOSFET temperature sensor, <R25 beta series-resistor> in ohms and kelvin.
+      Without this property the over-temperature protection is off.
+
+  fet-ntc-high-side:
+    type: boolean
+    description: |
+      The NTC is between the 3.3 V supply and the ADC input. Without this
+      property it is between the ADC input and ground.

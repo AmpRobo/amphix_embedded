@@ -3,9 +3,9 @@
  *
  * Application overlay for the ASR SDM screw controller board.
  *
- * Console and shell move from USART1 to a USB CDC ACM serial port on the
- * OTG_FS device (PA11 = DM, PA12 = DP). USART1 (PA9/PA10) stays enabled in
- * the board devicetree and can be used for other purposes.
+ * Console and shell move from USART3 to a USB CDC ACM serial port on the
+ * OTG_FS device (PA11 = DM, PA12 = DP). USART3 (J3) stays enabled in the board
+ * devicetree and can be used for other purposes.
  */
 
 /* USB CDC ACM device (console + shell) */
@@ -21,5 +21,59 @@
 	chosen {
 		zephyr,console = &cdc_acm_uart0;
 		zephyr,shell-uart = &cdc_acm_uart0;
+	};
+
+	/*
+	 * Motor power stage on J8: DRV8323H, 6x RH7G04BBKFRA (40 V), one
+	 * low-side shunt per phase.
+	 *
+	 * Values from hardware/boards/asr_sdm_screw_driver/driver_schematic.pdf
+	 * (Rev A), the part numbers below are from there. They are not verified
+	 * on hardware yet, see the bring-up steps in the BLDC module README
+	 * before CONFIG_ASR_BLDC_GATE_DRIVER_ENABLE is set.
+	 */
+	bldc_motor: bldc-motor {
+		compatible = "asr,bldc-motor";
+		pinctrl-0 = <&tim1_ch1_pe9 &tim1_ch1n_pe8
+			     &tim1_ch2_pe11 &tim1_ch2n_pe10
+			     &tim1_ch3_pe13 &tim1_ch3n_pe12
+			     &tim1_bkin_pe15
+			     &adc2_inp10_pc0 &adc3_inp11_pc1 &adc1_inp4_pc4
+			     &adc1_inp14_pa2 &adc2_inp15_pa3 &adc1_inp8_pc5
+			     &adc2_inp5_pb1 &adc1_inp16_pa0>;
+		pinctrl-names = "default";
+		en-gate-gpios = <&gpioe 14 GPIO_ACTIVE_HIGH>;
+		fault-gpios = <&gpioe 15 GPIO_ACTIVE_LOW>;
+
+		/* R20..R22, 2 mOhm 1 W */
+		shunt-micro-ohms = <2000>;
+		/* GAIN pin open (R7, R8 not fitted): 20 V/V, linear to +-35 A */
+		current-sense-gain = <20>;
+		/* AN_IN: R26/R27, full scale 30.4 V */
+		vbus-divider-ohms = <82000 10000>;
+		/* SENS1..3: R28..R33 */
+		phase-divider-ohms = <82000 10000>;
+		/*
+		 * The gate driver sinks 240 mA (IDRIVE pin open), it needs about
+		 * 120 ns to discharge the 27 nC of a MOSFET gate.
+		 */
+		dead-time-ns = <500>;
+		/*
+		 * Limit of the motor, the overcurrent fault trips at 3 A. The power
+		 * stage itself is good for 20 A: a shunt then dissipates at most
+		 * 0.8 W, and the VDS overcurrent protection (0.13 V, R6) trips from
+		 * about 26 A with hot MOSFETs.
+		 */
+		max-current-milliamps = <2000>;
+		/* With less supply voltage the DRV8323H drives the gates below 9 V */
+		min-voltage-millivolts = <10000>;
+		/*
+		 * For a 24 V supply. Has to stay below the 30.4 V the ADC can
+		 * measure. U2 (LMR51420) allows 36 V, the MOSFETs 40 V.
+		 */
+		max-voltage-millivolts = <28000>;
+		/* ADC_TEMP: R34 (10 k, B 3450) to 3.3 V, R35 to ground */
+		fet-ntc = <10000 3450 10000>;
+		fet-ntc-high-side;
 	};
 };

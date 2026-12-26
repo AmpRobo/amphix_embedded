@@ -7,10 +7,14 @@
  * and VOS0; the Zephyr H7 clock driver enters VOS0 (ODEN) because Vcore is
  * supplied by the LDO (see &pwr).
  *
- * Console: USART1, TX = PA9, RX = PA10, 115200 8N1.
+ * Console: USART3 on J3, TX = PB10, RX = PB11, 115200 8N1.
  * Debug:   SWD, PA13 (SWDIO) / PA14 (SWCLK).
  * USB:     OTG_FS device, DM = PA11, DP = PA12, 48 MHz from HSI48.
  * LEDs:    LED0 = PE0, LED1 = PE3 (active high).
+ * CAN:     FDCAN1, RX = PD0, TX = PD1, TCAN334G with STB = PD3.
+ *
+ * Interrupt priorities: 0 is reserved for the motor control interrupts, the
+ * other peripherals use a lower one.
  */
 
 /dts-v1/;
@@ -22,11 +26,13 @@
 	compatible = "amprobo,asr-sdm-screw-controller";
 
 	chosen {
-		zephyr,console = &usart1;
-		zephyr,shell-uart = &usart1;
+		zephyr,console = &usart3;
+		zephyr,shell-uart = &usart3;
 		zephyr,sram = &sram0;
 		zephyr,flash = &flash0;
+		zephyr,code-partition = &code_partition;
 		zephyr,dtcm = &dtcm;
+		zephyr,canbus = &fdcan1;
 	};
 
 	leds: leds {
@@ -41,6 +47,13 @@
 			gpios = <&gpioe 3 GPIO_ACTIVE_HIGH>;
 			label = "System LED 1 (PE3)";
 		};
+	};
+
+	can_phy0: can-phy0 {
+		compatible = "ti,tcan334g", "can-transceiver-gpio";
+		standby-gpios = <&gpiod 3 GPIO_ACTIVE_HIGH>;
+		max-bitrate = <5000000>;
+		#phy-cells = <0>;
 	};
 
 	aliases {
@@ -91,25 +104,67 @@
 	power-supply = "ldo";
 };
 
-&usart1 {
-	pinctrl-0 = <&usart1_tx_pa9 &usart1_rx_pa10>;
+/* J3 */
+&usart3 {
+	pinctrl-0 = <&usart3_tx_pb10 &usart3_rx_pb11>;
 	pinctrl-names = "default";
 	current-speed = <115200>;
+	interrupts = <39 5>;
 	status = "okay";
 };
 
 /*
- * USB OTG_FS, full-speed device. VBUS sensing is not used (the STM32 UDC
- * driver leaves it disabled), so PA9 stays free for USART1 TX.
+ * USB OTG_FS, full-speed device. VBUS sensing is not used (PA9 is not
+ * connected, and the STM32 UDC driver leaves it disabled).
  */
 zephyr_udc0: &usbotg_fs {
 	pinctrl-0 = <&usb_otg_fs_dm_pa11 &usb_otg_fs_dp_pa12>;
 	pinctrl-names = "default";
+	interrupts = <101 5>, <98 5>, <99 5>;
+	status = "okay";
+};
+
+/* 120 MHz kernel clock from PLL1_Q */
+&fdcan1 {
+	pinctrl-0 = <&fdcan1_rx_pd0 &fdcan1_tx_pd1>;
+	pinctrl-names = "default";
+	clocks = <&rcc STM32_CLOCK(APB1_2, 8)>,
+		 <&rcc STM32_SRC_PLL1_Q FDCAN_SEL(1)>;
+	interrupts = <19 4>, <21 4>, <63 4>;
+	phys = <&can_phy0>;
+	bitrate = <500000>;
 	status = "okay";
 };
 
 &rng {
+	interrupts = <80 5>;
 	status = "okay";
+};
+
+&flash0 {
+	partitions {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Bank 1. The CPU can run from it while bank 2 is written or
+		 * erased, so the firmware must not extend into bank 2.
+		 */
+		code_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "code";
+			reg = <0x00000000 DT_SIZE_K(1024)>;
+			read-only;
+		};
+
+		/* Motor and application configuration, last two sectors of bank 2 */
+		bldc_storage_partition: partition@1c0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "bldc-storage";
+			reg = <0x001c0000 DT_SIZE_K(256)>;
+		};
+	};
 };
 
 &adc12_common {

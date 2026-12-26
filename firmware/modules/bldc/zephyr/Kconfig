@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+config ASR_BLDC
+	bool "BLDC motor controller"
+	depends on SOC_STM32H743XX
+	depends on DT_HAS_ASR_BLDC_MOTOR_ENABLED
+	depends on !ADC
+	depends on CPU_HAS_FPU && FPU
+	depends on CAN && GPIO && PINCTRL
+	depends on FLASH && FLASH_MAP && ZMS
+	select FPU_SHARING
+	select EVENTS
+	select INIT_STACKS
+	select THREAD_STACK_INFO
+	select THREAD_CUSTOM_DATA
+	select THREAD_NAME
+	help
+	  FOC control of a BLDC motor on the STM32H743, with motor parameter
+	  detection, CAN control and shell commands.
+
+	  This code is licensed under the GPL version 3 or later. This applies to
+	  every firmware image it is linked into.
+
+	  It uses TIM1, TIM2, TIM5, TIM8, IWDG1 and all three ADCs directly, so the
+	  Zephyr ADC driver cannot be enabled.
+
+if ASR_BLDC
+
+config ASR_BLDC_GATE_DRIVER_ENABLE
+	bool "Allow the gate driver to be switched on"
+	help
+	  Without this option the ENABLE pin of the gate driver stays low and the
+	  motor cannot be driven. Enable it after the values in the asr,bldc-motor
+	  devicetree node were checked against the schematic of the power stage,
+	  and only as part of the bring-up steps in the README of this module.
+
+config ASR_BLDC_HW_NAME
+	string "Hardware name"
+	default "ASR_SDM_H7"
+	help
+	  Name shown by "bldc hw_status" and in the boot message on the CAN bus.
+
+config ASR_BLDC_SHELL
+	bool "Shell commands"
+	depends on SHELL
+	default y
+	help
+	  Adds the "bldc" shell command: state and fault information, motor
+	  parameter detection and test functions.
+
+config ASR_BLDC_THREAD_PRIORITY
+	int "Priority of the normal BLDC threads"
+	default 7
+	range 4 10
+	help
+	  Preemptible priority of the threads that run at NORMALPRIO. The fault and timeout threads run at priority 1.
+
+module = ASR_BLDC
+module-str = bldc
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # ASR_BLDC

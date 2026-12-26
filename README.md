@@ -60,7 +60,7 @@ amphix_embedded/
 ├── firmware/                     # 软件部分
 │   ├── .clang-format
 │   ├── modules/                  # 可复用驱动/组件（Zephyr module）
-│   │   ├── common/  comm/  dynamixel/  imu/
+│   │   ├── common/  comm/  dynamixel/  imu/  bldc/
 │   │   └── interface/  led/  monitor/
 │   ├── projects/                 # 各板子的应用工程
 │   │   ├── asr_sdm_screw_unit/
