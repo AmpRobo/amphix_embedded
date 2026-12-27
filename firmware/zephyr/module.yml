@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Makes the firmware/ directory one Zephyr module. All paths are relative to
+# firmware/.
+
+name: amphix
+build:
+  # CMakeLists.txt and Kconfig entry points
+  cmake: .
+  kconfig: Kconfig
+  settings:
+    # Custom boards are in boards/, devicetree bindings in dts/bindings/
+    board_root: .
+    dts_root: .

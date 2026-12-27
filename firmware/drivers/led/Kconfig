@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config AMPHIX_USR_LED
+	bool "AmphiX user LED driver (GPIO / PWM)"
+	default n
+	depends on GPIO
+	help
+	  Driver for the onboard user LED (GP25 on XIAO RP2350).
+	  Uses PWM brightness via pwm-leds when available, otherwise GPIO via gpio-leds.
+
+config AMPHIX_RGB_LED
+	bool "AmphiX WS2812 RGB LED driver"
+	default n
+	depends on LED_STRIP
+	help
+	  Driver for the onboard WS2812 NeoPixel RGB LED on XIAO RP2350 (GP22, PIO0).
+
+config AMPHIX_LED_THREAD
+	bool "AmphiX LED background thread"
+	default n
+	depends on AMPHIX_USR_LED && AMPHIX_RGB_LED
+	help
+	  Background thread: user LED steady on, RGB LED blinks blue.
+
+config AMPHIX_LED_THREAD_PERIOD_MS
+	int "LED thread period in milliseconds"
+	default 500
+	depends on AMPHIX_LED_THREAD
+	help
+	  Delay between LED thread iterations (controls RGB blink rate).

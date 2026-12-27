@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "AmphiX drivers"
+
+rsource "bldc/Kconfig"
+rsource "dynamixel/Kconfig"
+rsource "imu/Kconfig"
+rsource "led/Kconfig"
+
+endmenu

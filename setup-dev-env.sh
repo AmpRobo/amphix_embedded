@@ -44,7 +44,7 @@ REPOS=(
 DEFAULT_WORKSPACE_DIR="zephyr_sdk"
 DEFAULT_VENV_DIR=".venv"
 DEFAULT_BOARD="xiao_rp2350/rp2350a/m33_0"
-DEFAULT_APP_PATH="firmware/projects/asr_sdm_screw_unit"
+DEFAULT_APP_PATH="firmware/app/asr_sdm_screw_unit"
 DEFAULT_APP_BUILD_PATH="build/asr_sdm_screw_unit"
 SDK_RELEASE_BASE="https://github.com/zephyrproject-rtos/sdk-ng/releases/download"
 SDK_NG_API_LATEST="https://api.github.com/repos/zephyrproject-rtos/sdk-ng/releases/latest"
@@ -156,8 +156,8 @@ EOF
 # ------------------------------------------------------------------ zephyr-setup steps
 
 warn_unexpected_layout() {
-  if [[ ! -d "$ROOT/firmware/projects" || ! -d "$ROOT/firmware/modules" ]]; then
-    warn "Repository root does not look like amphix_embedded (missing 'firmware/projects/' or 'firmware/modules/'). Proceeding anyway."
+  if [[ ! -d "$ROOT/firmware/app" || ! -f "$ROOT/firmware/zephyr/module.yml" ]]; then
+    warn "Repository root does not look like amphix_embedded (missing 'firmware/app/' or 'firmware/zephyr/module.yml'). Proceeding anyway."
   fi
 }
 

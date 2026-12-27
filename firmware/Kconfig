@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Kconfig entry point of the Zephyr module, see zephyr/module.yml.
+#
+# Every application sees all of these options, so drivers and libraries have to
+# be off by default. An application enables what it uses in its prj.conf.
+
+rsource "drivers/Kconfig"
+rsource "lib/Kconfig"

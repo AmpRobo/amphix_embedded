@@ -2,7 +2,7 @@
 
 嵌入式工程仓库，分为两部分：
 
-- `firmware/`：Zephyr 固件（驱动模块、应用工程、bootloader、OTA）
+- `firmware/`：Zephyr 固件（应用工程、自定义板、驱动、库、bootloader、OTA）
 - `hardware/`：硬件资料（原理图、PCB、BOM、机械图、器件手册）
 
 根目录提供开发环境安装脚本 `setup-dev-env.sh`（仅支持 Linux + apt）。
@@ -59,22 +59,24 @@ amphix_embedded/
 ├── setup-dev-env.sh              # 开发环境安装脚本（含外部仓库版本 REPOS）
 ├── firmware/                     # 软件部分
 │   ├── .clang-format
-│   ├── modules/                  # 可复用驱动/组件（Zephyr module）
-│   │   ├── common/  comm/  dynamixel/  imu/  bldc/
-│   │   └── interface/  led/  monitor/
-│   ├── projects/                 # 各板子的应用工程
-│   │   ├── asr_sdm_screw_unit/
+│   ├── zephyr/module.yml         # 把 firmware/ 声明为一个 Zephyr module
+│   ├── CMakeLists.txt  Kconfig   # module 入口
+│   ├── app/                      # 各板子的应用工程
+│   │   ├── asr_sdm_screw_unit/           # XIAO RP2350
 │   │   │   ├── boards/xiao_rp2350_rp2350a_m33_0.overlay
 │   │   │   ├── src/main.c
 │   │   │   ├── CMakeLists.txt
 │   │   │   ├── Kconfig
 │   │   │   └── prj.conf
-│   │   └── asr_sdm_screw_controller/     # STM32H743VIT6
-│   │       ├── boards/amphix/asr_sdm_screw_controller/  # 自定义板级定义
-│   │       ├── src/main.c
-│   │       ├── CMakeLists.txt
-│   │       ├── Kconfig
-│   │       └── prj.conf
+│   │   └── asr_sdm_screw_controller/     # STM32H743VIT6，文件同上
+│   ├── boards/amphix/            # 自定义板级定义
+│   │   └── asr_sdm_screw_controller/
+│   ├── drivers/                  # 依赖具体外设的驱动
+│   │   └── bldc/  dynamixel/  imu/  led/
+│   ├── lib/                      # 协议、算法、后台服务
+│   │   └── comm/  fusion/  interface/  monitor/
+│   ├── include/amphix/           # 公共头文件，用 #include <amphix/xxx.h> 引用
+│   ├── dts/bindings/             # 自定义 devicetree binding
 │   ├── bootloader/               # MCUboot 配置与签名公钥
 │   │   ├── mcuboot/
 │   │   └── keys/
@@ -103,6 +105,16 @@ amphix_embedded/
 
 其中 `.venv/`、`zephyr_sdk/` 和 `build/` 是本地安装或构建时生成的目录，已加入 `.gitignore`。
 
+### 固件目录约定
+
+`firmware/` 参考 Zephyr 官方的 [example-application](https://github.com/zephyrproject-rtos/example-application)，整体是一个 Zephyr module，应用在 `CMakeLists.txt` 里通过 `ZEPHYR_EXTRA_MODULES` 引入它，自定义板、binding、驱动和库就都可用了。
+
+新增驱动或库：
+
+1. 源文件、`CMakeLists.txt`、`Kconfig` 放在 `drivers/<name>/` 或 `lib/<name>/`，公共头文件放在 `include/amphix/`，有 binding 的放在 `dts/bindings/`。
+2. 在 `drivers/`（或 `lib/`）的 `CMakeLists.txt` 和 `Kconfig` 里各加一行。
+3. Kconfig 选项默认关闭（所有应用都能看到这些选项），由需要它的应用在 `prj.conf` 中启用。
+
 ## Development and Compilation
 以下命令都在仓库根目录 `amphix_embedded/` 下执行。如果安装时用 `--workspace-dir` 改了工作区位置，请把 `zephyr_sdk/env.sh` 换成对应的路径（例如 `firmware/zephyr_sdk/env.sh`）。
 
@@ -112,17 +124,17 @@ source .venv/bin/activate
 source zephyr_sdk/env.sh
 
 # 编译：
-west build -p always -b xiao_rp2350/rp2350a/m33_0 -s firmware/projects/asr_sdm_screw_unit -d build/asr_sdm_screw_unit
+west build -p always -b xiao_rp2350/rp2350a/m33_0 -s firmware/app/asr_sdm_screw_unit -d build/asr_sdm_screw_unit
 
 # 让板子进入烧录模式（按住 BOOT 键，再按 RESET 键），然后烧录：
 west flash --build-dir build/asr_sdm_screw_unit
 ```
 
-`asr_sdm_screw_controller`（STM32H743VIT6）用的是工程内的自定义板 `boards/amphix/asr_sdm_screw_controller`，CMakeLists 里已经把工程目录加进了 `BOARD_ROOT`：
+`asr_sdm_screw_controller`（STM32H743VIT6）用的是自定义板 `firmware/boards/amphix/asr_sdm_screw_controller`，由 `firmware/zephyr/module.yml` 里的 `board_root` 声明：
 
 ```sh
 # 编译：
-west build -p always -b asr_sdm_screw_controller -s firmware/projects/asr_sdm_screw_controller -d build/asr_sdm_screw_controller
+west build -p always -b asr_sdm_screw_controller -s firmware/app/asr_sdm_screw_controller -d build/asr_sdm_screw_controller
 
 # 通过 SWD（ST-Link / J-Link）烧录，默认 runner 为 stm32cubeprogrammer，可用 -r openocd / -r jlink 切换：
 west flash --build-dir build/asr_sdm_screw_controller
