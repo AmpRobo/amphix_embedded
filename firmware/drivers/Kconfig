@@ -2,11 +2,11 @@
 
 menu "AmphiX drivers"
 
-rsource "baro/Kconfig"
 rsource "bldc/Kconfig"
+rsource "bmp581/Kconfig"
 rsource "dynamixel/Kconfig"
 rsource "icm45686/Kconfig"
 rsource "led/Kconfig"
-rsource "mag/Kconfig"
+rsource "mmc5983ma/Kconfig"
 
 endmenu

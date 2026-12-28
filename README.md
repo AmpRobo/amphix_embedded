@@ -72,7 +72,7 @@ amphix_embedded/
 │   ├── boards/amphix/            # 自定义板级定义
 │   │   └── asr_sdm_screw_controller/
 │   ├── drivers/                  # 依赖具体外设的驱动
-│   │   └── baro/  bldc/  dynamixel/  icm45686/  led/  mag/
+│   │   └── bldc/  bmp581/  dynamixel/  icm45686/  led/  mmc5983ma/
 │   ├── lib/                      # 协议、算法、后台服务
 │   │   └── comm/  fusion/  interface/  monitor/
 │   ├── include/amphix/           # 公共头文件，用 #include <amphix/xxx.h> 引用
