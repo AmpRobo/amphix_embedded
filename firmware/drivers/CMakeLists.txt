@@ -2,5 +2,5 @@
 
 add_subdirectory_ifdef(CONFIG_AMPHIX_BLDC bldc)
 add_subdirectory_ifdef(CONFIG_AMPHIX_DYNAMIXEL dynamixel)
-add_subdirectory_ifdef(CONFIG_AMPHIX_IMU imu)
+add_subdirectory_ifdef(CONFIG_AMPHIX_ICM45686 icm45686)
 add_subdirectory(led)

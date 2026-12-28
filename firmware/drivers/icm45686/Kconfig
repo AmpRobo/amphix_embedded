@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config AMPHIX_ICM45686
+	bool "AmphiX ICM-45686 IMU driver"
+	default n
+	depends on SENSOR
+	help
+	  Driver helpers for up to two ICM-45686 sensors, the devicetree nodes
+	  with the labels icm45686 and icm45686_2. Provides device readiness
+	  validation and single-sample reads.
+
+config AMPHIX_ICM45686_THREAD
+	bool "IMU read/print background thread"
+	default n
+	depends on AMPHIX_ICM45686
+	help
+	  Spawns a background thread that periodically reads and logs the
+	  samples of all IMUs.
+	  Thread timing is configured with the options below.
+
+config AMPHIX_ICM45686_STARTUP_DELAY_MS
+	int "IMU thread startup delay in milliseconds"
+	default 500
+	depends on AMPHIX_ICM45686_THREAD
+	help
+	  Delay before validating the IMU device and creating the IMU logging
+	  thread.
+
+config AMPHIX_ICM45686_PERIOD_MS
+	int "IMU sampling period in milliseconds"
+	default 1000
+	depends on AMPHIX_ICM45686_THREAD
+	help
+	  Delay between IMU fetch and AHRS update iterations. Logging is throttled
+	  independently.
