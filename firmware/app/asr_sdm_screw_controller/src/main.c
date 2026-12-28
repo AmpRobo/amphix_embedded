@@ -8,6 +8,10 @@
  * control was enabled over CAN, with the shell command "bldc enable" on the USB
  * console or with bldc_enable(). It is disabled after a reset.
  *
+ * The two ICM-45686 IMUs (firmware/drivers/icm45686) are sampled by one thread, which
+ * writes the samples and the attitude of each to unit_status. Motor control does not
+ * depend on them.
+ *
  * System LEDs, driven by the BLDC module:
  *   led0 (PE0): dim when idle, bright while the motor is driven
  *   led1 (PE3): blinks the BLDC fault code, off without a fault
@@ -17,10 +21,15 @@
 #include <zephyr/logging/log.h>
 
 #include <amphix/bldc.h>
+#include <amphix/icm45686_thread.h>
+#include <amphix/robot_base.h>
 
 LOG_MODULE_REGISTER(screw_controller, LOG_LEVEL_INF);
 
 #define SCREW_CONTROLLER_POLL_MS 100
+
+unit_status_t unit_status;
+K_MUTEX_DEFINE(unit_status_mutex);
 
 static void log_fault_change(const struct bldc_status *status, int *last_fault)
 {
@@ -34,6 +43,19 @@ static void log_fault_change(const struct bldc_status *status, int *last_fault)
 	} else {
 		LOG_ERR("%s, supply %d mV", bldc_fault_name(status->fault),
 			(int)(status->input_voltage * 1000.0f));
+	}
+}
+
+static void start_imu(void)
+{
+	int ret;
+
+	ret = amphix_icm45686_thread_init();
+	if (ret == 0) {
+		ret = amphix_icm45686_thread_start();
+	}
+	if (ret < 0) {
+		LOG_WRN("IMU thread did not start: %d (continuing without IMU)", ret);
 	}
 }
 
@@ -52,6 +74,8 @@ int main(void)
 	if (!IS_ENABLED(CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE)) {
 		LOG_WRN("Gate driver locked (CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n)");
 	}
+
+	start_imu();
 
 	ret = bldc_init();
 	if (ret < 0) {

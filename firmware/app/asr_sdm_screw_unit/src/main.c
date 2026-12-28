@@ -12,8 +12,8 @@
 #include <amphix/cpu_monitor_thread.h>
 #include <amphix/dynamixel.h>
 #include <amphix/dynamixel_thread.h>
-#include <amphix/imu.h>
-#include <amphix/imu_thread.h>
+#include <amphix/icm45686.h>
+#include <amphix/icm45686_thread.h>
 #include <amphix/led_thread.h>
 #include <amphix/robot_base.h>
 
@@ -76,7 +76,7 @@ static bool unit_system_init_modules(void)
 		LOG_WRN("Dynamixel thread init failed: %d (continuing without Dynamixel)", ret);
 	}
 
-	ret = amphix_imu_thread_init();
+	ret = amphix_icm45686_thread_init();
 	if (ret < 0) {
 		LOG_WRN("IMU thread init failed: %d (continuing without IMU)", ret);
 	}
@@ -92,7 +92,7 @@ static void unit_system_start_modules(bool comm_ready)
 		amphix_comm_thread_start();
 	}
 	amphix_dynamixel_thread_start();
-	amphix_imu_thread_start();
+	amphix_icm45686_thread_start();
 }
 
 int main(void)

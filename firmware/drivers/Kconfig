@@ -4,7 +4,7 @@ menu "AmphiX drivers"
 
 rsource "bldc/Kconfig"
 rsource "dynamixel/Kconfig"
-rsource "imu/Kconfig"
+rsource "icm45686/Kconfig"
 rsource "led/Kconfig"
 
 endmenu

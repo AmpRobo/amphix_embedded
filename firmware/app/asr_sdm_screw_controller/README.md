@@ -19,6 +19,8 @@ Zephyr 上游没有这颗芯片对应的板子，所以仓库里自带一个自�
 | USB | OTG_FS 全速 device（`zephyr_udc0`），DM = PA11，DP = PA12，时钟来自 HSI48（48 MHz），不使用 VBUS 检测，枚举为一个 CDC ACM 串口（控制台） |
 | CAN | FDCAN1，RX = PD0，TX = PD1，收发器 TCAN334G（STB = PD3），默认 500 kbit/s |
 | 电机功率级 | J8 外接 DRV8323H 驱动板（`hardware/boards/asr_sdm_screw_driver`），引脚见 [bldc 模块 README](../../drivers/bldc/README.md) |
+| IMU | ICM-45686，在 J5 外接的传感器板上，SPI2：SCK = PB13，MISO = PB14，MOSI = PB15，CS = PB12，时钟 15 MHz |
+| IMU2 | 第二颗 ICM-45686，同在传感器板上，SPI1：SCK = PB3，MISO = PB4，MOSI = PB5，CS = PD7，时钟 15 MHz |
 | 参数存储 | Flash bank 2 末尾 256 KB（`bldc_storage_partition`）；固件只能放在 bank 1 的 1 MB 内 |
 | LED0（`led0`） | PE0，高电平点亮，待机时暗，驱动电机时亮 |
 | LED1（`led1`） | PE3，高电平点亮，有故障时按 BLDC 故障码闪烁对应次数 |
@@ -46,6 +48,18 @@ USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `
 
 参数辨识、状态查看等调试操作在 USB 控制台的 shell 中进行，输入 `bldc help` 查看命令。
 
+### IMU
+
+[icm45686 驱动](../../drivers/icm45686) 用一个独立线程每 20 ms 依次读取两颗 ICM-45686，分别做姿态解算，并每秒在控制台打印一次。结果写入 `unit_status` 的 `imu_float_data[]`、`ahrs[]` 和 `ahrs_flags[]`，下标 0 是 IMU，1 是 IMU2。两颗的数据没有融合，姿态各自以传感器自身的坐标系为准。
+
+某一颗初始化失败时只打印错误，另一颗照常工作；两颗都不可用时线程退出。两种情况都不影响电机控制。
+
+量程、采样率和低通在 `boards/asr_sdm_screw_controller.overlay` 的 `icm45686`（IMU）和 `icm45686_2`（IMU2）节点里设置，**尚未在实物上验证**：
+
+- INT1（PD8、PD2）和 CLKIN（PA8）没有使用。
+- PB3 已用作 IMU2 的 SCK，不能再输出 SWO。
+- `prj.conf` 里的 `CONFIG_STM32_TEMP=n` 不能去掉，否则会启用 ADC 驱动，BLDC 模块随之被关闭。
+
 ### 驱动电机之前
 
 门驱动默认锁定（`CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n`），电机不会转。解锁前按 [上电调试步骤](../../drivers/bldc/README.md#上电调试步骤) 操作。
@@ -72,7 +86,7 @@ BLDC 模块是 GPL-3.0-or-later，本工程编译出的固件对外分发时要�
 ```sh
 firmware/
 ├── app/asr_sdm_screw_controller/
-│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数
+│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、IMU
 │   ├── src/main.c
 │   ├── CMakeLists.txt
 │   ├── Kconfig
@@ -113,5 +127,6 @@ picocom /dev/ttyACM0
 ## 待完成
 
 - 在真实硬件上验证电机控制和功率级参数
-- 补充其余外设（RS-485、IMU 等）的引脚配置
+- 在真实硬件上验证两颗 IMU，确认各自的安装方向
+- 补充其余外设（RS-485 等）的引脚配置
 - 根据需要启用 `firmware/drivers/`、`firmware/lib/` 下的复用模块

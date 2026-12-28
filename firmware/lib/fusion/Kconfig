@@ -3,6 +3,6 @@
 config AMPHIX_AHRS
 	bool "AmphiX AHRS fusion"
 	default y
-	depends on AMPHIX_IMU
+	depends on AMPHIX_ICM45686
 	help
 	  AHRS fusion helpers built on top of the IMU sample cache.
