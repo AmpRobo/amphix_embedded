@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config AMPHIX_MAG
+	bool "AmphiX magnetometer driver (MMC5983MA)"
+	default n
+	depends on SENSOR && SPI
+	depends on DT_HAS_MEMSIC_MMC5983MA_ENABLED
+	help
+	  Zephyr sensor driver for the MEMSIC MMC5983MA on SPI, and the functions
+	  in amphix/mag.h.
+
+config AMPHIX_MAG_THREAD
+	bool "Magnetometer background thread"
+	default n
+	depends on AMPHIX_MAG
+	help
+	  Background thread that reads the magnetometer periodically. The latest
+	  sample is available with amphix_mag_get_latest().
+
+if AMPHIX_MAG_THREAD
+
+config AMPHIX_MAG_STARTUP_DELAY_MS
+	int "Magnetometer thread startup delay in milliseconds"
+	default 100
+	help
+	  Delay before the sensor is initialized.
+
+config AMPHIX_MAG_PERIOD_MS
+	int "Magnetometer sampling period in milliseconds"
+	default 50
+	range 25 60000
+	help
+	  One sample takes about 20 ms, because it consists of two measurements.
+
+config AMPHIX_MAG_LOG_INTERVAL_MS
+	int "Magnetometer log interval in milliseconds"
+	default 1000
+	help
+	  Interval at which the latest sample is logged. 0 disables the messages.
+
+endif # AMPHIX_MAG_THREAD

@@ -8,6 +8,7 @@
  * devicetree and can be used for other purposes.
  */
 
+#include <zephyr/dt-bindings/sensor/bmp581.h>
 #include <zephyr/dt-bindings/sensor/icm45686.h>
 
 /* USB CDC ACM device (console + shell) */
@@ -145,5 +146,46 @@
 		gyro-fs = <ICM45686_DT_GYRO_FS_500>;          /* ±500 dps */
 		gyro-odr = <ICM45686_DT_GYRO_ODR_200>;        /* 200 Hz */
 		gyro-lpf = <ICM45686_DT_GYRO_LPF_BW_1_4>;     /* ODR/4 = 50 Hz */
+	};
+};
+
+/*
+ * BMP581 barometer and MMC5983MA magnetometer on the same sensor board,
+ * hardware/boards/asr_sdm_screw_sensor/imu_sensor_schematic.pdf (Rev A). They
+ * are initialized by their threads (zephyr,deferred-init), because they are not
+ * ready yet when the devices are initialized at power-on.
+ *
+ * The clock is 3.75 MHz (120 MHz / 32). The sensors allow 10 MHz and more, but
+ * only a few bytes are read, and the slower clock leaves margin for the board
+ * connector. The interrupt pins BARO_INT (PD13) and MAG_INT (PD14) are not used.
+ */
+&spi3 {
+	/* U2 */
+	bmp581: pressure@0 {
+		compatible = "bosch,bmp581";
+		reg = <0>;
+		spi-max-frequency = <DT_FREQ_M(5)>;
+		/*
+		 * "High resolution" in the datasheet, 0.21 Pa RMS noise. It allows
+		 * up to 80 Hz.
+		 *
+		 * press-iir and temp-iir have no effect on the values read by the
+		 * barometer thread: the BMP581 driver of Zephyr 4.5 does not select
+		 * the filtered values for the data registers.
+		 */
+		odr = <BMP581_DT_ODR_50_HZ>;
+		press-osr = <BMP581_DT_OVERSAMPLING_16X>;
+		temp-osr = <BMP581_DT_OVERSAMPLING_1X>;
+		zephyr,deferred-init;
+	};
+
+	/* U3 */
+	mmc5983ma: magnetometer@1 {
+		compatible = "memsic,mmc5983ma";
+		reg = <1>;
+		spi-max-frequency = <DT_FREQ_M(5)>;
+		spi-cpol;
+		spi-cpha;
+		zephyr,deferred-init;
 	};
 };
