@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 description: |
-  MEMSIC MMC5983MA 3-axis magnetometer on SPI (firmware/drivers/mag).
+  MEMSIC MMC5983MA 3-axis magnetometer on SPI (firmware/drivers/mmc5983ma).
 
   The datasheet specifies SPI mode 3 (spi-cpol and spi-cpha) and a clock of up
   to 10 MHz.

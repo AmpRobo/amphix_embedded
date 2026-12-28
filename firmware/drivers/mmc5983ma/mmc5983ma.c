@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <amphix/mag.h>
+#include <amphix/mmc5983ma.h>
 
 #include <errno.h>
 #include <stdbool.h>
@@ -14,15 +14,15 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
-LOG_MODULE_REGISTER(amphix_mag, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(amphix_mmc5983ma, LOG_LEVEL_INF);
 
 static const struct device *const mag_dev = DEVICE_DT_GET_ONE(memsic_mmc5983ma);
 
-static struct amphix_mag_sample latest_sample;
+static struct amphix_mmc5983ma_sample latest_sample;
 static bool latest_sample_valid;
 static K_MUTEX_DEFINE(latest_sample_mutex);
 
-int amphix_mag_init(void)
+int amphix_mmc5983ma_init(void)
 {
 	int ret = device_init(mag_dev);
 
@@ -30,9 +30,9 @@ int amphix_mag_init(void)
 	return (ret == -EALREADY) ? 0 : ret;
 }
 
-int amphix_mag_update(void)
+int amphix_mmc5983ma_update(void)
 {
-	struct amphix_mag_sample sample;
+	struct amphix_mmc5983ma_sample sample;
 	struct sensor_value field[3];
 	int ret;
 
@@ -59,7 +59,7 @@ int amphix_mag_update(void)
 	return 0;
 }
 
-int amphix_mag_get_latest(struct amphix_mag_sample *sample)
+int amphix_mmc5983ma_get_latest(struct amphix_mmc5983ma_sample *sample)
 {
 	int ret = -ENODATA;
 

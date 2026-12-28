@@ -1,30 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 
-config AMPHIX_BARO
+config AMPHIX_BMP581
 	bool "AmphiX barometer driver (BMP581)"
 	default n
 	depends on BMP581
 	help
-	  Functions in amphix/baro.h for the Bosch BMP581. The register access is
+	  Functions in amphix/bmp581.h for the Bosch BMP581. The register access is
 	  done by the BMP581 driver of Zephyr.
 
-config AMPHIX_BARO_THREAD
+config AMPHIX_BMP581_THREAD
 	bool "Barometer background thread"
 	default n
-	depends on AMPHIX_BARO
+	depends on AMPHIX_BMP581
 	help
 	  Background thread that reads the barometer periodically. The latest
-	  sample is available with amphix_baro_get_latest().
+	  sample is available with amphix_bmp581_get_latest().
 
-if AMPHIX_BARO_THREAD
+if AMPHIX_BMP581_THREAD
 
-config AMPHIX_BARO_STARTUP_DELAY_MS
+config AMPHIX_BMP581_STARTUP_DELAY_MS
 	int "Barometer thread startup delay in milliseconds"
 	default 100
 	help
 	  Delay before the sensor is initialized.
 
-config AMPHIX_BARO_PERIOD_MS
+config AMPHIX_BMP581_PERIOD_MS
 	int "Barometer sampling period in milliseconds"
 	default 50
 	range 5 60000
@@ -32,10 +32,10 @@ config AMPHIX_BARO_PERIOD_MS
 	  The sensor measures at the rate set with the odr devicetree property.
 	  With a shorter period than that the same measurement is read twice.
 
-config AMPHIX_BARO_LOG_INTERVAL_MS
+config AMPHIX_BMP581_LOG_INTERVAL_MS
 	int "Barometer log interval in milliseconds"
 	default 1000
 	help
 	  Interval at which the latest sample is logged. 0 disables the messages.
 
-endif # AMPHIX_BARO_THREAD
+endif # AMPHIX_BMP581_THREAD

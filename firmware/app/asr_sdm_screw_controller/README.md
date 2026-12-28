@@ -69,27 +69,27 @@ USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `
 
 | | BMP581 | MMC5983MA |
 | --- | --- | --- |
-| 寄存器驱动 | Zephyr 自带 | `firmware/drivers/mag/mmc5983ma.c` |
-| 封装和线程 | `firmware/drivers/baro` | `firmware/drivers/mag` |
-| 读取最新数据 | `amphix_baro_get_latest()`：Pa、°C | `amphix_mag_get_latest()`：高斯 |
+| 寄存器驱动 | Zephyr 自带 | `firmware/drivers/mmc5983ma/mmc5983ma_sensor.c` |
+| 封装和线程 | `firmware/drivers/bmp581` | `firmware/drivers/mmc5983ma` |
+| 读取最新数据 | `amphix_bmp581_get_latest()`：Pa、°C | `amphix_mmc5983ma_get_latest()`：高斯 |
 | 默认周期 | 50 ms（传感器内部 50 Hz，16 倍过采样） | 50 ms |
 
 ```c
-#include <amphix/baro.h>
-#include <amphix/mag.h>
+#include <amphix/bmp581.h>
+#include <amphix/mmc5983ma.h>
 
-struct amphix_baro_sample baro;
-struct amphix_mag_sample mag;
+struct amphix_bmp581_sample baro;
+struct amphix_mmc5983ma_sample mag;
 
-if (amphix_baro_get_latest(&baro) == 0) {
+if (amphix_bmp581_get_latest(&baro) == 0) {
 	/* baro.pressure_pa, baro.temperature_c, baro.timestamp_ms */
 }
-if (amphix_mag_get_latest(&mag) == 0) {
+if (amphix_mmc5983ma_get_latest(&mag) == 0) {
 	/* mag.field_gauss[0..2], mag.timestamp_ms */
 }
 ```
 
-- 周期、启动延时和日志间隔用 `CONFIG_AMPHIX_BARO_*`、`CONFIG_AMPHIX_MAG_*` 设置。默认每秒各打印一行数据，`CONFIG_AMPHIX_BARO_LOG_INTERVAL_MS=0` 和 `CONFIG_AMPHIX_MAG_LOG_INTERVAL_MS=0` 关闭打印。
+- 周期、启动延时和日志间隔用 `CONFIG_AMPHIX_BMP581_*`、`CONFIG_AMPHIX_MMC5983MA_*` 设置。默认每秒各打印一行数据，`CONFIG_AMPHIX_BMP581_LOG_INTERVAL_MS=0` 和 `CONFIG_AMPHIX_MMC5983MA_LOG_INTERVAL_MS=0` 关闭打印。
 - 读取失败时保留上一次的数据，要用 `timestamp_ms` 判断数据是否过期。初始化连续失败 3 次后线程退出，复位后才会重试。
 - 磁力计每个数据由 SET 和 RESET 后的两次测量相减得到，用来消除桥偏置，耗时约 20 ms，所以周期不能小于 25 ms。
 - **磁力计输出的是芯片手册定义的轴，是左手坐标系**。用于姿态融合前，要先将其中一个轴取反，再按 PCB 上的安装方向旋转到 IMU 坐标系，并做硬磁、软磁校准。

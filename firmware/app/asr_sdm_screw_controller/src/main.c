@@ -3,8 +3,9 @@
  *
  * ASR SDM screw controller application (STM32H743VIT6).
  *
- * Starts the barometer and magnetometer threads (firmware/drivers/baro and mag) and
- * the BLDC motor controller (firmware/drivers/bldc), and logs the motor state.
+ * Starts the barometer and magnetometer threads (firmware/drivers/bmp581 and
+ * mmc5983ma) and the BLDC motor controller (firmware/drivers/bldc), and logs the
+ * motor state.
  * The motor is commanded over CAN or with the functions in amphix/bldc.h, after motor
  * control was enabled over CAN, with the shell command "bldc enable" on the USB
  * console or with bldc_enable(). It is disabled after a reset.
@@ -21,10 +22,10 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
-#include <amphix/baro_thread.h>
 #include <amphix/bldc.h>
+#include <amphix/bmp581_thread.h>
 #include <amphix/icm45686_thread.h>
-#include <amphix/mag_thread.h>
+#include <amphix/mmc5983ma_thread.h>
 #include <amphix/robot_base.h>
 
 LOG_MODULE_REGISTER(screw_controller, LOG_LEVEL_INF);
@@ -66,9 +67,9 @@ static void start_baro(void)
 {
 	int ret;
 
-	ret = amphix_baro_thread_init();
+	ret = amphix_bmp581_thread_init();
 	if (ret == 0) {
-		ret = amphix_baro_thread_start();
+		ret = amphix_bmp581_thread_start();
 	}
 	if (ret < 0) {
 		LOG_WRN("Barometer thread did not start: %d (continuing without it)", ret);
@@ -79,9 +80,9 @@ static void start_mag(void)
 {
 	int ret;
 
-	ret = amphix_mag_thread_init();
+	ret = amphix_mmc5983ma_thread_init();
 	if (ret == 0) {
-		ret = amphix_mag_thread_start();
+		ret = amphix_mmc5983ma_thread_start();
 	}
 	if (ret < 0) {
 		LOG_WRN("Magnetometer thread did not start: %d (continuing without it)", ret);

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#include <amphix/baro.h>
+#include <amphix/bmp581.h>
 
 #include <errno.h>
 #include <stdbool.h>
@@ -14,7 +14,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
 
-LOG_MODULE_REGISTER(amphix_baro, LOG_LEVEL_INF);
+LOG_MODULE_REGISTER(amphix_bmp581, LOG_LEVEL_INF);
 
 /*
  * Operating range of the BMP581. The data registers contain 130.6 kPa before
@@ -25,11 +25,11 @@ LOG_MODULE_REGISTER(amphix_baro, LOG_LEVEL_INF);
 
 static const struct device *const baro_dev = DEVICE_DT_GET_ONE(bosch_bmp581);
 
-static struct amphix_baro_sample latest_sample;
+static struct amphix_bmp581_sample latest_sample;
 static bool latest_sample_valid;
 static K_MUTEX_DEFINE(latest_sample_mutex);
 
-int amphix_baro_init(void)
+int amphix_bmp581_init(void)
 {
 	int ret = device_init(baro_dev);
 
@@ -37,9 +37,9 @@ int amphix_baro_init(void)
 	return (ret == -EALREADY) ? 0 : ret;
 }
 
-int amphix_baro_update(void)
+int amphix_bmp581_update(void)
 {
-	struct amphix_baro_sample sample;
+	struct amphix_bmp581_sample sample;
 	struct sensor_value pressure; /* kPa */
 	struct sensor_value temperature;
 	int ret;
@@ -75,7 +75,7 @@ int amphix_baro_update(void)
 	return 0;
 }
 
-int amphix_baro_get_latest(struct amphix_baro_sample *sample)
+int amphix_bmp581_get_latest(struct amphix_bmp581_sample *sample)
 {
 	int ret = -ENODATA;
 
