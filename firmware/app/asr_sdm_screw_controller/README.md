@@ -18,6 +18,9 @@ Zephyr 上游没有这颗芯片对应的板子，所以仓库里自带一个自�
 | 调试接口 | SWD，PA13（SWDIO）/ PA14（SWCLK） |
 | USB | OTG_FS 全速 device（`zephyr_udc0`），DM = PA11，DP = PA12，时钟来自 HSI48（48 MHz），不使用 VBUS 检测，枚举为一个 CDC ACM 串口（控制台） |
 | CAN | FDCAN1，RX = PD0，TX = PD1，收发器 TCAN334G（STB = PD3），默认 500 kbit/s |
+| SPI3 | SCK = PC10，MISO = PC11，MOSI = PC12，传感器板（J5）的气压计、磁力计和板载 Flash（U4，未启用）共用，时钟 3.75 MHz |
+| 气压计 BMP581 | 传感器板 U2，CS = PD11，SPI 模式 0（INT = PD13，未使用） |
+| 磁力计 MMC5983MA | 传感器板 U3，CS = PD12，SPI 模式 3（INT = PD14，未使用） |
 | 电机功率级 | J8 外接 DRV8323H 驱动板（`hardware/boards/asr_sdm_screw_driver`），引脚见 [bldc 模块 README](../../drivers/bldc/README.md) |
 | IMU | ICM-45686，在 J5 外接的传感器板上，SPI2：SCK = PB13，MISO = PB14，MOSI = PB15，CS = PB12，时钟 15 MHz |
 | IMU2 | 第二颗 ICM-45686，同在传感器板上，SPI1：SCK = PB3，MISO = PB4，MOSI = PB5，CS = PD7，时钟 15 MHz |
@@ -60,6 +63,39 @@ USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `
 - PB3 已用作 IMU2 的 SCK，不能再输出 SWO。
 - `prj.conf` 里的 `CONFIG_STM32_TEMP=n` 不能去掉，否则会启用 ADC 驱动，BLDC 模块随之被关闭。
 
+### 气压计和磁力计
+
+传感器板 `hardware/boards/asr_sdm_screw_sensor` 插在 J5 上，两个传感器各有一个后台线程，在 `bldc_init()` 之前启动，不依赖电机。**尚未在实物上验证**，目前只在仿真器上测试过。
+
+| | BMP581 | MMC5983MA |
+| --- | --- | --- |
+| 寄存器驱动 | Zephyr 自带 | `firmware/drivers/mag/mmc5983ma.c` |
+| 封装和线程 | `firmware/drivers/baro` | `firmware/drivers/mag` |
+| 读取最新数据 | `amphix_baro_get_latest()`：Pa、°C | `amphix_mag_get_latest()`：高斯 |
+| 默认周期 | 50 ms（传感器内部 50 Hz，16 倍过采样） | 50 ms |
+
+```c
+#include <amphix/baro.h>
+#include <amphix/mag.h>
+
+struct amphix_baro_sample baro;
+struct amphix_mag_sample mag;
+
+if (amphix_baro_get_latest(&baro) == 0) {
+	/* baro.pressure_pa, baro.temperature_c, baro.timestamp_ms */
+}
+if (amphix_mag_get_latest(&mag) == 0) {
+	/* mag.field_gauss[0..2], mag.timestamp_ms */
+}
+```
+
+- 周期、启动延时和日志间隔用 `CONFIG_AMPHIX_BARO_*`、`CONFIG_AMPHIX_MAG_*` 设置。默认每秒各打印一行数据，`CONFIG_AMPHIX_BARO_LOG_INTERVAL_MS=0` 和 `CONFIG_AMPHIX_MAG_LOG_INTERVAL_MS=0` 关闭打印。
+- 读取失败时保留上一次的数据，要用 `timestamp_ms` 判断数据是否过期。初始化连续失败 3 次后线程退出，复位后才会重试。
+- 磁力计每个数据由 SET 和 RESET 后的两次测量相减得到，用来消除桥偏置，耗时约 20 ms，所以周期不能小于 25 ms。
+- **磁力计输出的是芯片手册定义的轴，是左手坐标系**。用于姿态融合前，要先将其中一个轴取反，再按 PCB 上的安装方向旋转到 IMU 坐标系，并做硬磁、软磁校准。
+- 在设备树里设置 `press-iir` / `temp-iir` 不会影响线程读到的数据：Zephyr 4.5 的 BMP581 驱动没有把滤波后的值切换到数据寄存器。
+- 误开 `CONFIG_STM32_TEMP`（见上一节）时，配置阶段只有一条 `AMPHIX_BLDC ... got the value 'n'` 警告，随后编译失败，报错是片内温度驱动的 ADC 断言，或找不到 `bldc_init`，不会直接指出原因。
+
 ### 驱动电机之前
 
 门驱动默认锁定（`CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n`），电机不会转。解锁前按 [上电调试步骤](../../drivers/bldc/README.md#上电调试步骤) 操作。
@@ -86,14 +122,14 @@ BLDC 模块是 GPL-3.0-or-later，本工程编译出的固件对外分发时要�
 ```sh
 firmware/
 ├── app/asr_sdm_screw_controller/
-│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、IMU
+│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、IMU、气压计和磁力计
 │   ├── src/main.c
 │   ├── CMakeLists.txt
 │   ├── Kconfig
 │   ├── prj.conf
 │   └── README.md
 └── boards/amphix/asr_sdm_screw_controller/        # 自定义板级定义
-    ├── asr_sdm_screw_controller.dts               # 设备树：时钟、串口、LED、USB 等
+    ├── asr_sdm_screw_controller.dts               # 设备树：时钟、串口、LED、USB、SPI 等
     ├── asr_sdm_screw_controller_defconfig         # 板级默认 Kconfig
     ├── asr_sdm_screw_controller.yaml              # twister 元数据
     ├── board.yml                                  # 板名与 SoC
@@ -128,5 +164,6 @@ picocom /dev/ttyACM0
 
 - 在真实硬件上验证电机控制和功率级参数
 - 在真实硬件上验证两颗 IMU，确认各自的安装方向
-- 补充其余外设（RS-485 等）的引脚配置
+- 在真实硬件上验证气压计和磁力计，确认磁力计的安装方向
+- 补充其余外设（RS-485、Flash 等）的引脚配置
 - 根据需要启用 `firmware/drivers/`、`firmware/lib/` 下的复用模块

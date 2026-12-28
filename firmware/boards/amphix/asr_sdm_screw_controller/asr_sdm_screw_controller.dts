@@ -12,6 +12,8 @@
  * USB:     OTG_FS device, DM = PA11, DP = PA12, 48 MHz from HSI48.
  * LEDs:    LED0 = PE0, LED1 = PE3 (active high).
  * CAN:     FDCAN1, RX = PD0, TX = PD1, TCAN334G with STB = PD3.
+ * SPI3:    SCK = PC10, MISO = PC11, MOSI = PC12, shared by the flash U4 and the
+ *          barometer and magnetometer of the sensor board on J5.
  *
  * Interrupt priorities: 0 is reserved for the motor control interrupts, the
  * other peripherals use a lower one.
@@ -133,6 +135,27 @@ zephyr_udc0: &usbotg_fs {
 	interrupts = <19 4>, <21 4>, <63 4>;
 	phys = <&can_phy0>;
 	bitrate = <500000>;
+	status = "okay";
+};
+
+/* 120 MHz kernel clock from PLL1_Q */
+&spi3 {
+	pinctrl-0 = <&spi3_sck_pc10 &spi3_miso_pc11 &spi3_mosi_pc12>;
+	pinctrl-names = "default";
+	/*
+	 * All chip selects of the bus are listed, also without a driver for the
+	 * device, so that the SPI driver keeps them inactive.
+	 */
+	cs-gpios = <&gpiod 11 GPIO_ACTIVE_LOW>, /* BARO_CS, sensor board */
+		   <&gpiod 12 GPIO_ACTIVE_LOW>, /* MAG_CS, sensor board */
+		   <&gpioa 15 GPIO_ACTIVE_LOW>; /* FLASH_CS, U4 W25Q128JV */
+	/*
+	 * Drive SCK and MOSI also while the SPI is disabled. The driver disables
+	 * it between the parts of a transfer, and the pull-down on SCK would then
+	 * cause an extra clock edge in SPI mode 3.
+	 */
+	st,gpio-control;
+	interrupts = <51 5>;
 	status = "okay";
 };
 
