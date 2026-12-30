@@ -111,6 +111,8 @@ int amphix_icm45686_read(enum amphix_icm45686_id id, struct amphix_icm45686_samp
         return ret;
     }
 
+    sample->timestamp_ms = k_uptime_get();
+
     ret = sensor_channel_get(imu_devs[id], SENSOR_CHAN_ACCEL_XYZ, sample->accel);
     if (ret < 0)
     {
@@ -183,6 +185,7 @@ int amphix_icm45686_update(enum amphix_icm45686_id id)
 struct ahrs_instance
 {
     fusion_ahrs_t state;
+    bool initialised;
     struct amphix_ahrs_sample latest_sample;
     bool latest_sample_valid;
 };
@@ -247,8 +250,9 @@ static void amphix_ahrs_fill_latest_sample(struct ahrs_instance *ahrs)
     latest->euler_deg[2] = euler.angle.yaw;
 
     amphix_ahrs_store_vector(latest->gravity, gravity, AMPHIX_AHRS_GRAVITY_MPS2);
-    amphix_ahrs_store_vector(latest->linear_accel, linear_accel, AMPHIX_AHRS_GRAVITY_MPS2);
-    amphix_ahrs_store_vector(latest->earth_accel, earth_accel, AMPHIX_AHRS_GRAVITY_MPS2);
+    /* Negative like the acceleration in amphix_ahrs_update_from_imu() */
+    amphix_ahrs_store_vector(latest->linear_accel, linear_accel, -AMPHIX_AHRS_GRAVITY_MPS2);
+    amphix_ahrs_store_vector(latest->earth_accel, earth_accel, -AMPHIX_AHRS_GRAVITY_MPS2);
 
     latest->initialising = flags.initialising;
     latest->angular_rate_recovery = flags.angularRateRecovery;
@@ -281,6 +285,7 @@ int amphix_ahrs_init(enum amphix_icm45686_id id)
     fusion_ahrs_init(&ahrs->state, AMPHIX_AHRS_SAMPLE_RATE_HZ);
     fusionAhrs_set_settings(&ahrs->state, &settings);
     fusion_ahrs_reset(&ahrs->state);
+    ahrs->initialised = true;
     ahrs->latest_sample = (struct amphix_ahrs_sample){0};
     ahrs->latest_sample_valid = false;
     k_mutex_unlock(&ahrs_mutex);
@@ -291,17 +296,25 @@ int amphix_ahrs_init(enum amphix_icm45686_id id)
 
 int amphix_ahrs_reset(enum amphix_icm45686_id id)
 {
+    struct ahrs_instance *ahrs;
+    int ret = -EAGAIN;
+
     if (!imu_id_valid(id))
     {
         return -EINVAL;
     }
+    ahrs = &ahrs_instances[id];
 
     k_mutex_lock(&ahrs_mutex, K_FOREVER);
-    fusion_ahrs_reset(&ahrs_instances[id].state);
-    ahrs_instances[id].latest_sample = (struct amphix_ahrs_sample){0};
-    ahrs_instances[id].latest_sample_valid = false;
+    if (ahrs->initialised)
+    {
+        fusion_ahrs_reset(&ahrs->state);
+        ahrs->latest_sample = (struct amphix_ahrs_sample){0};
+        ahrs->latest_sample_valid = false;
+        ret = 0;
+    }
     k_mutex_unlock(&ahrs_mutex);
-    return 0;
+    return ret;
 }
 
 int amphix_ahrs_update_from_imu(enum amphix_icm45686_id id, const float accel_mps2[3], const float gyro_rads[3],
@@ -320,7 +333,11 @@ int amphix_ahrs_update_from_imu(enum amphix_icm45686_id id, const float accel_mp
         dt_s = AMPHIX_AHRS_SAMPLE_PERIOD_S;
     }
 
-    FusionVector accelerometer = amphix_ahrs_make_vector(accel_mps2, 1.0f / AMPHIX_AHRS_GRAVITY_MPS2);
+    /*
+     * An accelerometer at rest measures 1 g upwards. It is negated, because the Z axis of
+     * the earth frame points down here.
+     */
+    FusionVector accelerometer = amphix_ahrs_make_vector(accel_mps2, -1.0f / AMPHIX_AHRS_GRAVITY_MPS2);
     FusionVector gyroscope = amphix_ahrs_make_vector(gyro_rads, 180.0f / ((float)M_PI));
 
     k_mutex_lock(&ahrs_mutex, K_FOREVER);

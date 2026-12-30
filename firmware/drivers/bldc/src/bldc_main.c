@@ -10,7 +10,6 @@
 
 #include "app.h"
 #include "amphix/bldc.h"
-#include "comm_can.h"
 #include "terminal.h"
 #include "conf_general.h"
 #include "crc.h"
@@ -28,8 +27,6 @@
 #include "bldc_port.h"
 
 LOG_MODULE_DECLARE(bldc, CONFIG_AMPHIX_BLDC_LOG_LEVEL);
-
-#define CAN_FRAME_MAX_PL_SIZE 8
 
 #ifdef FOC_PROFILE_EN
 foc_profile g_foc_profile;
@@ -186,9 +183,7 @@ int bldc_init(void)
 	appconf = mempools_alloc_appconf();
 	conf_general_read_app_configuration(appconf);
 
-	/* app_set_configuration() starts the CAN controller with this bitrate */
 	app_set_configuration(appconf);
-	comm_can_init();
 
 	(void)chThdCreateStatic(m_led_wa, sizeof(m_led_wa), NORMALPRIO, led_thread, NULL);
 
@@ -201,15 +196,9 @@ int bldc_init(void)
 
 	m_init_done = true;
 
-	if (appconf->can_mode == CAN_MODE_BLDC) {
-		(void)comm_can_transmit_eid(
-			appconf->controller_id | ((uint32_t)CAN_PACKET_NOTIFY_BOOT << 8),
-			(const uint8_t *)HW_NAME, MIN(strlen(HW_NAME), CAN_FRAME_MAX_PL_SIZE));
-	}
-
-	LOG_INF("BLDC %d.%02d ready, CAN ID %u, current range %d A", FW_VERSION_MAJOR,
-		FW_VERSION_MINOR, appconf->controller_id, (int)(BLDC_CURRENT_FULL_SCALE + 0.5f));
-	LOG_INF("Motor control is disabled, enable it with \"bldc enable\" or over CAN");
+	LOG_INF("BLDC %d.%02d ready, current range %d A", FW_VERSION_MAJOR, FW_VERSION_MINOR,
+		(int)(BLDC_CURRENT_FULL_SCALE + 0.5f));
+	LOG_INF("Motor control is disabled, enable it with \"bldc enable\" or bldc_enable()");
 
 	mempools_free_appconf(appconf);
 
@@ -237,80 +226,85 @@ int bldc_disable(void)
 	return 0;
 }
 
-int bldc_set_current(float current)
+/* Returns 0 if a motor command with this value can be executed */
+static int check_command(float value)
 {
 	if (!m_init_done) {
 		return -EAGAIN;
 	}
-	if (!isfinite(current)) {
+	if (!isfinite(value)) {
 		return -EINVAL;
 	}
 	if (!mc_interface_is_enabled()) {
 		return -EPERM;
 	}
-	if (motor_hold_active()) {
+	if (motor_hold_active() || mc_interface_is_measuring()) {
 		return -EBUSY;
 	}
-	timeout_reset();
-	mc_interface_set_current(current);
+	/* mc_interface would ignore the command, after a fault and while storing */
+	if (mc_interface_try_input() != 0) {
+		timeout_reset();
+		return -EBUSY;
+	}
 	return 0;
+}
+
+int bldc_set_current(float current)
+{
+	const int ret = check_command(current);
+
+	if (ret == 0) {
+		timeout_reset();
+		mc_interface_set_current(current);
+	}
+	return ret;
 }
 
 int bldc_set_brake_current(float current)
 {
-	if (!m_init_done) {
-		return -EAGAIN;
+	const int ret = check_command(current);
+
+	if (ret == 0) {
+		timeout_reset();
+		mc_interface_set_brake_current(current);
 	}
-	if (!isfinite(current)) {
-		return -EINVAL;
+	return ret;
+}
+
+int bldc_set_handbrake(float current)
+{
+	const int ret = check_command(current);
+
+	if (ret == 0) {
+		timeout_reset();
+		mc_interface_set_handbrake(current);
 	}
-	if (!mc_interface_is_enabled()) {
-		return -EPERM;
-	}
-	if (motor_hold_active()) {
-		return -EBUSY;
-	}
-	timeout_reset();
-	mc_interface_set_brake_current(current);
-	return 0;
+	return ret;
 }
 
 int bldc_set_duty(float duty)
 {
-	if (!m_init_done) {
-		return -EAGAIN;
+	int ret = check_command(duty);
+
+	if ((ret == 0) && (fabsf(duty) > 1.0f)) {
+		ret = -EINVAL;
 	}
-	if (!isfinite(duty) || (fabsf(duty) > 1.0f)) {
-		return -EINVAL;
+	if (ret == 0) {
+		timeout_reset();
+		mc_interface_set_duty(duty);
 	}
-	if (!mc_interface_is_enabled()) {
-		return -EPERM;
-	}
-	if (motor_hold_active()) {
-		return -EBUSY;
-	}
-	timeout_reset();
-	mc_interface_set_duty(duty);
-	return 0;
+	return ret;
 }
 
 int bldc_set_erpm(float erpm)
 {
-	if (!m_init_done) {
-		return -EAGAIN;
+	const int ret = check_command(erpm);
+
+	if (ret == 0) {
+		timeout_reset();
+		mc_interface_set_pid_speed(erpm);
 	}
-	if (!isfinite(erpm)) {
-		return -EINVAL;
-	}
-	if (!mc_interface_is_enabled()) {
-		return -EPERM;
-	}
-	if (motor_hold_active()) {
-		return -EBUSY;
-	}
-	timeout_reset();
-	mc_interface_set_pid_speed(erpm);
-	return 0;
+	return ret;
 }
 
 int bldc_release(void)
@@ -338,7 +332,14 @@ int bldc_get_status(struct bldc_status *status)
 	status->input_current = mc_interface_get_tot_current_in_filtered();
 	status->input_voltage = mc_interface_get_input_voltage_filtered();
 	status->fet_temperature = mc_interface_temp_fet_filtered();
+	status->tachometer = mc_interface_get_tachometer_value(false);
+	status->amp_hours = mc_interface_get_amp_hours(false);
+	status->amp_hours_charged = mc_interface_get_amp_hours_charged(false);
+	status->watt_hours = mc_interface_get_watt_hours(false);
+	status->watt_hours_charged = mc_interface_get_watt_hours_charged(false);
 	status->fault = (int)mc_interface_get_fault();
+	status->last_fault = (int)terminal_get_last_fault();
+	status->fault_count = terminal_get_fault_count();
 	status->enabled = mc_interface_is_enabled();
 	status->running = (mc_interface_get_state() == MC_STATE_RUNNING);
 
@@ -348,4 +349,136 @@ int bldc_get_status(struct bldc_status *status)
 const char *bldc_fault_name(int fault)
 {
 	return mc_interface_fault_to_string((mc_fault_code)fault);
+}
+
+/* Returns 0 if the motor configuration can be changed or stored */
+static int check_config(void)
+{
+	if (!m_init_done) {
+		return -EAGAIN;
+	}
+	return mc_interface_is_measuring() ? -EBUSY : 0;
+}
+
+/* Takes effect immediately, bldc_store_config() makes it permanent */
+static void apply_config(mc_configuration *mcconf)
+{
+	conf_general_apply_hw_limits(mcconf);
+	mc_interface_set_configuration(mcconf);
+}
+
+int bldc_set_current_limits(float min, float max)
+{
+	mc_configuration *mcconf;
+	const int ret = check_config();
+
+	if (ret < 0) {
+		return ret;
+	}
+	if (!isfinite(min) || !isfinite(max) || (min > 0.0f) || (max < 0.0f)) {
+		return -EINVAL;
+	}
+
+	mcconf = mempools_alloc_mcconf();
+	*mcconf = *mc_interface_get_configuration();
+	mcconf->l_current_min = min;
+	mcconf->l_current_max = max;
+	apply_config(mcconf);
+	mempools_free_mcconf(mcconf);
+	return 0;
+}
+
+int bldc_set_input_current_limits(float min, float max)
+{
+	mc_configuration *mcconf;
+	const int ret = check_config();
+
+	if (ret < 0) {
+		return ret;
+	}
+	if (!isfinite(min) || !isfinite(max) || (min > 0.0f) || (max < 0.0f)) {
+		return -EINVAL;
+	}
+
+	mcconf = mempools_alloc_mcconf();
+	*mcconf = *mc_interface_get_configuration();
+	mcconf->l_in_current_min = min;
+	mcconf->l_in_current_max = max;
+	apply_config(mcconf);
+	mempools_free_mcconf(mcconf);
+	return 0;
+}
+
+int bldc_set_openloop_erpm(float openloop, float sensorless)
+{
+	mc_configuration *mcconf;
+	const int ret = check_config();
+
+	if (ret < 0) {
+		return ret;
+	}
+	if (!isfinite(openloop) || !isfinite(sensorless) || (openloop < 0.0f) ||
+	    (sensorless < 0.0f)) {
+		return -EINVAL;
+	}
+
+	mcconf = mempools_alloc_mcconf();
+	*mcconf = *mc_interface_get_configuration();
+	mcconf->foc_openloop_rpm = openloop;
+	mcconf->foc_sl_erpm = sensorless;
+	apply_config(mcconf);
+	mempools_free_mcconf(mcconf);
+	return 0;
+}
+
+int bldc_set_battery_cut(float start, float end)
+{
+	mc_configuration *mcconf;
+	const int ret = check_config();
+
+	if (ret < 0) {
+		return ret;
+	}
+	if (!isfinite(start) || !isfinite(end) || (end < 0.0f) || (start < end)) {
+		return -EINVAL;
+	}
+
+	mcconf = mempools_alloc_mcconf();
+	*mcconf = *mc_interface_get_configuration();
+	mcconf->l_battery_cut_start = start;
+	mcconf->l_battery_cut_end = end;
+	apply_config(mcconf);
+	mempools_free_mcconf(mcconf);
+	return 0;
+}
+
+int bldc_store_config(void)
+{
+	mc_configuration *mcconf;
+	bool ok;
+	const int ret = check_config();
+
+	if (ret < 0) {
+		return ret;
+	}
+
+	mcconf = mempools_alloc_mcconf();
+	*mcconf = *mc_interface_get_configuration();
+	ok = conf_general_store_mc_configuration(mcconf, false);
+	mempools_free_mcconf(mcconf);
+	return ok ? 0 : -EIO;
+}
+
+int bldc_detect(float max_power_loss)
+{
+	int result = BLDC_DETECT_ABORTED;
+
+	BUILD_ASSERT(BLDC_DETECT_ABORTED == FAULT_CODE_USER_STOP - 100);
+
+	/* Two detections at the same time would drive the motor against each other */
+	if (m_init_done && !mc_interface_is_measuring() && mc_interface_measure_begin()) {
+		result = conf_general_detect_apply_all_foc(max_power_loss, true);
+		mc_interface_measure_end();
+	}
+	return result;
 }

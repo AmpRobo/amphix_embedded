@@ -26,12 +26,6 @@
 
 // Data types
 typedef enum {
-	HW_TYPE_BLDC = 0,
-	HW_TYPE_BMS,
-	HW_TYPE_CUSTOM_MODULE
-} HW_TYPE;
-
-typedef enum {
    MC_STATE_OFF = 0,
    MC_STATE_DETECTING,
    MC_STATE_RUNNING,
@@ -234,19 +228,6 @@ typedef enum {
 } drv8301_oc_mode;
 
 typedef enum {
-	CAN_BAUD_125K = 0,
-	CAN_BAUD_250K,
-	CAN_BAUD_500K,
-	CAN_BAUD_1M,
-	CAN_BAUD_10K,
-	CAN_BAUD_20K,
-	CAN_BAUD_50K,
-	CAN_BAUD_75K,
-	CAN_BAUD_100K,
-	CAN_BAUD_INVALID = 255,
-} CAN_BAUD;
-
-typedef enum {
 	BATTERY_TYPE_LIION_3_0__4_2,
 	BATTERY_TYPE_LIIRON_2_6__3_6,
 	BATTERY_TYPE_LEAD_ACID
@@ -257,76 +238,6 @@ typedef enum {
 	HFI_SAMPLES_16,
 	HFI_SAMPLES_32
 } foc_hfi_samples;
-
-typedef enum {
-	BMS_TYPE_NONE = 0,
-	BMS_TYPE_CAN
-} BMS_TYPE;
-
-typedef struct {
-	BMS_TYPE type;
-	uint8_t limit_mode;
-	float t_limit_start;
-	float t_limit_end;
-	float soc_limit_start;
-	float soc_limit_end;
-	float vmin_limit_start;
-	float vmin_limit_end;
-	float vmax_limit_start;
-	float vmax_limit_end;
-} bms_config;
-
-#define BMS_MAX_CELLS	50
-#define BMS_MAX_TEMPS	50
-#define BMS_STATUS_LEN	41
-
-typedef struct {
-	float v_tot;
-	float v_charge;
-	float i_in;
-	float i_in_ic;
-	float ah_cnt;
-	float wh_cnt;
-	int cell_num;
-	float v_cell[BMS_MAX_CELLS];
-	bool bal_state[BMS_MAX_CELLS];
-	int temp_adc_num;
-	float temps_adc[BMS_MAX_TEMPS];
-	float temp_ic;
-	float temp_hum;
-	float pressure;
-	float hum;
-	float temp_max_cell;
-	float v_cell_min;
-	float v_cell_max;
-	float soc;
-	float soh;
-	int can_id;
-	float ah_cnt_chg_total;
-	float wh_cnt_chg_total;
-	float ah_cnt_dis_total;
-	float wh_cnt_dis_total;
-	int is_charging;
-	int is_balancing;
-	int is_charge_allowed;
-	int data_version;
-	char status[BMS_STATUS_LEN];
-	systime_t update_time;
-} bms_values;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float v_cell_min;
-	float v_cell_max;
-	float t_cell_max;
-	float soc;
-	float soh;
-	bool is_charging;
-	bool is_balancing;
-	bool is_charge_allowed;
-	int data_version;
-} bms_soc_soh_temp_stat;
 
 typedef enum {
 	PID_RATE_25_HZ = 0,
@@ -564,8 +475,6 @@ typedef struct {
 	float si_battery_ah;
 	float si_motor_nl_current;
 
-	// BMS Configuration
-	bms_config bms;
 
 	// Protect from flash corruption.
 	uint16_t crc;
@@ -795,11 +704,6 @@ typedef struct {
 } imu_config;
 
 typedef enum {
-	CAN_MODE_BLDC = 0,
-	CAN_MODE_UNUSED
-} CAN_MODE;
-
-typedef enum {
 	KILL_SW_MODE_DISABLED = 0,
 	KILL_SW_MODE_PPM_LOW,
 	KILL_SW_MODE_PPM_HIGH,
@@ -815,22 +719,12 @@ typedef enum {
 
 typedef struct {
 	// Settings
-	uint8_t controller_id;
 	uint32_t timeout_msec;
 	float timeout_brake_current;
-	uint32_t can_status_rate_1;
-	uint8_t can_status_msgs_r1;
-	uint32_t can_status_rate_2;
-	uint8_t can_status_msgs_r2;
-	CAN_BAUD can_baud_rate;
-	bool pairing_done;
 	bool permanent_uart_enabled;
 	SHUTDOWN_MODE shutdown_mode;
 	bool servo_out_enable;
 	KILL_SW_MODE kill_sw_mode;
-
-	// CAN modes
-	CAN_MODE can_mode;
 
 	// Application to use
 	app_use app_to_use;
@@ -857,93 +751,6 @@ typedef struct {
 	// Protect from flash corruption
 	uint16_t crc;
 } app_configuration;
-
-// Communication commands
-// CAN commands
-typedef enum {
-	CAN_PACKET_SET_DUTY						= 0,
-	CAN_PACKET_SET_CURRENT					= 1,
-	CAN_PACKET_SET_CURRENT_BRAKE			= 2,
-	CAN_PACKET_SET_RPM						= 3,
-	CAN_PACKET_SET_POS						= 4,
-	CAN_PACKET_STATUS						= 9,
-	CAN_PACKET_SET_CURRENT_REL				= 10,
-	CAN_PACKET_SET_CURRENT_BRAKE_REL		= 11,
-	CAN_PACKET_SET_CURRENT_HANDBRAKE		= 12,
-	CAN_PACKET_SET_CURRENT_HANDBRAKE_REL	= 13,
-	CAN_PACKET_STATUS_2						= 14,
-	CAN_PACKET_STATUS_3						= 15,
-	CAN_PACKET_STATUS_4						= 16,
-	CAN_PACKET_PING							= 17,
-	CAN_PACKET_PONG							= 18,
-	CAN_PACKET_DETECT_APPLY_ALL_FOC			= 19,
-	CAN_PACKET_DETECT_APPLY_ALL_FOC_RES		= 20,
-	CAN_PACKET_CONF_CURRENT_LIMITS			= 21,
-	CAN_PACKET_CONF_STORE_CURRENT_LIMITS	= 22,
-	CAN_PACKET_CONF_CURRENT_LIMITS_IN		= 23,
-	CAN_PACKET_CONF_STORE_CURRENT_LIMITS_IN	= 24,
-	CAN_PACKET_CONF_FOC_ERPMS				= 25,
-	CAN_PACKET_CONF_STORE_FOC_ERPMS			= 26,
-	CAN_PACKET_STATUS_5						= 27,
-	CAN_PACKET_CONF_BATTERY_CUT				= 29,
-	CAN_PACKET_CONF_STORE_BATTERY_CUT		= 30,
-	CAN_PACKET_SHUTDOWN						= 31,
-	CAN_PACKET_IO_BOARD_ADC_1_TO_4			= 32,
-	CAN_PACKET_IO_BOARD_ADC_5_TO_8			= 33,
-	CAN_PACKET_IO_BOARD_ADC_9_TO_12			= 34,
-	CAN_PACKET_IO_BOARD_DIGITAL_IN			= 35,
-	CAN_PACKET_IO_BOARD_SET_OUTPUT_DIGITAL	= 36,
-	CAN_PACKET_IO_BOARD_SET_OUTPUT_PWM		= 37,
-	CAN_PACKET_BMS_V_TOT					= 38,
-	CAN_PACKET_BMS_I						= 39,
-	CAN_PACKET_BMS_AH_WH					= 40,
-	CAN_PACKET_BMS_V_CELL					= 41,
-	CAN_PACKET_BMS_BAL						= 42,
-	CAN_PACKET_BMS_TEMPS					= 43,
-	CAN_PACKET_BMS_HUM						= 44,
-	CAN_PACKET_BMS_SOC_SOH_TEMP_STAT		= 45,
-	CAN_PACKET_PSW_STAT						= 46,
-	CAN_PACKET_PSW_SWITCH					= 47,
-	CAN_PACKET_BMS_HW_DATA_1				= 48,
-	CAN_PACKET_BMS_HW_DATA_2				= 49,
-	CAN_PACKET_BMS_HW_DATA_3				= 50,
-	CAN_PACKET_BMS_HW_DATA_4				= 51,
-	CAN_PACKET_BMS_HW_DATA_5				= 52,
-	CAN_PACKET_BMS_AH_WH_CHG_TOTAL			= 53,
-	CAN_PACKET_BMS_AH_WH_DIS_TOTAL			= 54,
-	CAN_PACKET_UPDATE_PID_POS_OFFSET		= 55,
-	CAN_PACKET_POLL_ROTOR_POS				= 56,
-	CAN_PACKET_NOTIFY_BOOT					= 57,
-	CAN_PACKET_STATUS_6						= 58,
-	CAN_PACKET_GNSS_TIME					= 59,
-	CAN_PACKET_GNSS_LAT						= 60,
-	CAN_PACKET_GNSS_LON						= 61,
-	CAN_PACKET_GNSS_ALT_SPEED_HDOP			= 62,
-	CAN_PACKET_UPDATE_BAUD					= 63,
-	CAN_PACKET_BMS_STATUS_1					= 64,
-	CAN_PACKET_BMS_STATUS_2					= 65,
-	CAN_PACKET_BMS_STATUS_3					= 66,
-	CAN_PACKET_BMS_STATUS_4					= 67,
-	CAN_PACKET_BMS_STATUS_5					= 68,
-	// All commands are described in CAN_PROTOCOL.md
-	CAN_PACKET_MOTOR_ENABLE					= 69, // bldc_enable(), no data
-	CAN_PACKET_MOTOR_DISABLE				= 70, // bldc_disable(), no data
-	CAN_PACKET_POLL_STATUS					= 71, // Requests status messages, see process_enable_frame()
-	CAN_PACKET_MAKE_ENUM_32_BITS = 0xFFFFFFFF,
-} CAN_PACKET_ID;
-
-typedef struct {
-	double lat;
-	double lon;
-	float height;
-	float speed;
-	float hdop;
-	int32_t ms_today;
-	int16_t yy;
-	int8_t mo;
-	int8_t dd;
-	systime_t last_update;
-} gnss_data;
 
 // Logged fault data
 typedef struct {
@@ -979,76 +786,6 @@ typedef struct {
 	bool rev_has_state;
 	bool is_rev;
 } chuck_data;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float rpm;
-	float current;
-	float duty;
-} can_status_msg;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float amp_hours;
-	float amp_hours_charged;
-} can_status_msg_2;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float watt_hours;
-	float watt_hours_charged;
-} can_status_msg_3;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float temp_fet;
-	float temp_motor;
-	float current_in;
-	float pid_pos_now;
-} can_status_msg_4;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float v_in;
-	int32_t tacho_value;
-} can_status_msg_5;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float adc_1;
-	float adc_2;
-	float adc_3;
-	float ppm;
-} can_status_msg_6;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float adc_voltages[4];
-} io_board_adc_values;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	uint64_t inputs;
-} io_board_digial_inputs;
-
-typedef struct {
-	int id;
-	systime_t rx_time;
-	float v_in;
-	float v_out;
-	float temp;
-	bool is_out_on;
-	bool is_pch_on;
-	bool is_dsc_on;
-} psw_status;
 
 typedef struct {
 	float v_in;
@@ -1146,11 +883,6 @@ typedef struct __attribute__((packed)) {
 	uint32_t enc_corr_init_flag;
 	int8_t enc_corr_en;
 	int8_t enc_corr[360];
-
-	// CAN settings
-	uint32_t can_init_flag;
-	uint8_t can_baud;
-	uint8_t can_id;
 
 	uint8_t dummy;
 } backup_data;

@@ -33,13 +33,10 @@
 #include "ch.h"
 #include "hal.h"
 #include "encoder/encoder.h"
-#include "buffer.h"
-#include "comm_can.h"
 #include "shutdown.h"
 #include "app.h"
 #include "mempools.h"
 #include "crc.h"
-#include "bms.h"
 #include "events.h"
 #include "timer.h"
 #include "conf_defaults.h"
@@ -108,7 +105,6 @@ static volatile motor_if_state_t m_motor_2;
 static volatile bool m_enabled = false;
 static volatile int m_measure_cnt = 0;
 
-static volatile gnss_data m_gnss = {0};
 static volatile bool m_wheel_speed_override = false;
 static volatile float m_wheel_speed_override_value = 0.0;
 
@@ -235,8 +231,6 @@ void mc_interface_init(bool reset_conf) {
 	m_motor_2.m_input_voltage_filtered = m_motor_1.m_input_voltage_filtered;
 	m_motor_2.m_input_voltage_filtered_slower = m_motor_1.m_input_voltage_filtered;
 #endif
-
-	bms_init((bms_config*)&m_motor_1.m_conf.bms);
 }
 
 int mc_interface_motor_now(void) {
@@ -390,8 +384,6 @@ void mc_interface_set_configuration(mc_configuration *configuration) {
 	default:
 		break;
 	}
-
-	bms_init(&configuration->bms);
 }
 
 bool mc_interface_dccal_done(void) {
@@ -479,6 +471,14 @@ void mc_interface_measure_end(void) {
 	utils_sys_lock_cnt();
 	m_measure_cnt--;
 	utils_sys_unlock_cnt();
+}
+
+/**
+ * True between mc_interface_measure_begin and mc_interface_measure_end. Control
+ * commands from outside would disturb the measurement.
+ */
+bool mc_interface_is_measuring(void) {
+	return m_measure_cnt > 0;
 }
 
 /**
@@ -1669,36 +1669,7 @@ setup_values mc_interface_get_setup_values(void) {
 	val.current_tot += mc_interface_get_tot_current_filtered();
 	val.current_in_tot += mc_interface_get_tot_current_in_filtered();
 
-	for (int i = 0;i < CAN_STATUS_MSGS_TO_STORE;i++) {
-		can_status_msg *msg = comm_can_get_status_msg_index(i);
-		if (msg->id >= 0 && UTILS_AGE_S(msg->rx_time) < 1.0) {
-			val.current_tot += msg->current;
-			val.num_controllers++;
-		}
-
-		can_status_msg_2 *msg2 = comm_can_get_status_msg_2_index(i);
-		if (msg2->id >= 0 && UTILS_AGE_S(msg2->rx_time) < 1.0) {
-			val.ah_tot += msg2->amp_hours;
-			val.ah_charge_tot += msg2->amp_hours_charged;
-		}
-
-		can_status_msg_3 *msg3 = comm_can_get_status_msg_3_index(i);
-		if (msg3->id >= 0 && UTILS_AGE_S(msg3->rx_time) < 1.0) {
-			val.wh_tot += msg3->watt_hours;
-			val.wh_charge_tot += msg3->watt_hours_charged;
-		}
-
-		can_status_msg_4 *msg4 = comm_can_get_status_msg_4_index(i);
-		if (msg4->id >= 0 && UTILS_AGE_S(msg4->rx_time) < 1.0) {
-			val.current_in_tot += msg4->current_in;
-		}
-	}
-
 	return val;
-}
-
-volatile gnss_data *mc_interface_gnss(void) {
-	return &m_gnss;
 }
 
 /**
@@ -2330,9 +2301,6 @@ static void update_override_limits(volatile motor_if_state_t *motor, volatile mc
 
 	float lo_in_max = utils_min_abs(lo_in_max_watt, lo_in_max_batt);
 	float lo_in_min = utils_min_abs(lo_in_min_watt, lo_in_min_batt);
-
-	// BMS limits
-	bms_update_limits(&lo_in_min,  &lo_in_max, l_in_current_min_tmp, l_in_current_max_tmp, (bms_config*)&conf->bms);
 
 	conf->lo_in_current_max = utils_min_abs(l_in_current_max_tmp, lo_in_max);
 	conf->lo_in_current_min = utils_min_abs(l_in_current_min_tmp, lo_in_min);

@@ -119,17 +119,14 @@ void conf_general_init(void)
 	backup_data backup;
 
 	if (!load(ZMS_ID_BLDC_BACKUP, &backup, sizeof(backup)) ||
-	    (backup.can_init_flag != BACKUP_VAR_INIT_CODE)) {
+	    (backup.odometer_init_flag != BACKUP_VAR_INIT_CODE)) {
 		memset(&backup, 0, sizeof(backup));
-		backup.can_baud = APPCONF_CAN_BAUD_RATE;
-		backup.can_id = HW_DEFAULT_ID;
 	}
 
 	backup.odometer_init_flag = BACKUP_VAR_INIT_CODE;
 	backup.runtime_init_flag = BACKUP_VAR_INIT_CODE;
 	backup.hw_config_init_flag = BACKUP_VAR_INIT_CODE;
 	backup.enc_corr_init_flag = BACKUP_VAR_INIT_CODE;
-	backup.can_init_flag = BACKUP_VAR_INIT_CODE;
 
 	g_backup = backup;
 }
@@ -192,21 +189,13 @@ void conf_general_read_app_configuration(app_configuration *conf)
 
 	memset(conf, 0, sizeof(*conf));
 	conf_defaults_set_appconf(conf);
-	conf->can_baud_rate = g_backup.can_baud;
-	conf->controller_id = g_backup.can_id;
 }
 
 bool conf_general_store_app_configuration(app_configuration *conf)
 {
-	bool ok;
-
 	conf->crc = app_calc_crc(conf);
-	ok = store(ZMS_ID_BLDC_APPCONF, conf, sizeof(*conf));
 
-	g_backup.can_id = conf->controller_id;
-	g_backup.can_baud = conf->can_baud_rate;
-
-	return conf_general_store_backup_data() && ok;
+	return store(ZMS_ID_BLDC_APPCONF, conf, sizeof(*conf));
 }
 
 void conf_general_read_mc_configuration(mc_configuration *conf, bool is_motor_2)

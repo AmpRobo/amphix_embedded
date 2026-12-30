@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
-description: AmphiX single-servo Dynamixel RS-485 device
+description: Dynamixel servos on an RS-485 bus
 
 compatible: "dynamixel-rs485"
 
@@ -19,10 +19,13 @@ properties:
       fails if its driver does not support that. The DE pin and its timing are
       configured in the UART node.
 
-  servo-id:
-    type: int
+  servo-ids:
+    type: array
     required: true
-    description: Dynamixel ID of the attached servo.
+    description: >
+      Dynamixel IDs of the servos, up to 8. The software addresses them with their
+      position in this list, starting at 0. All servos need a different ID and the
+      baud rate of the UART.
 
   reply-timeout-us:
     type: int

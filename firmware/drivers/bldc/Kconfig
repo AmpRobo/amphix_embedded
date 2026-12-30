@@ -6,7 +6,7 @@ config AMPHIX_BLDC
 	depends on DT_HAS_BLDC_MOTOR_ENABLED
 	depends on !ADC
 	depends on CPU_HAS_FPU && FPU
-	depends on CAN && GPIO && PINCTRL
+	depends on GPIO && PINCTRL
 	depends on FLASH && FLASH_MAP && ZMS
 	select FPU_SHARING
 	select EVENTS
@@ -16,7 +16,8 @@ config AMPHIX_BLDC
 	select THREAD_NAME
 	help
 	  FOC control of a BLDC motor on the STM32H743, with motor parameter
-	  detection, CAN control and shell commands.
+	  detection and shell commands. It is commanded with the functions in
+	  amphix/bldc.h.
 
 	  This code is licensed under the GPL version 3 or later. This applies to
 	  every firmware image it is linked into.
@@ -38,7 +39,7 @@ config AMPHIX_BLDC_HW_NAME
 	string "Hardware name"
 	default "ASR_SDM_H7"
 	help
-	  Name shown by "bldc hw_status" and in the boot message on the CAN bus.
+	  Name shown by "bldc hw_status".
 
 config AMPHIX_BLDC_SHELL
 	bool "Shell commands"

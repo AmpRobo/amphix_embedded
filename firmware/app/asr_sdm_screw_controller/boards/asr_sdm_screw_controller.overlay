@@ -82,17 +82,18 @@
 };
 
 /*
- * Dynamixel servo on the RS-485 connector J7. There is no dir-gpios property,
+ * Dynamixel servos on the RS-485 connector J7. There is no dir-gpios property,
  * because the USART controls the transceiver direction (see &usart2 in the board
  * devicetree).
  */
 &usart2 {
-	/* Factory setting of the servo */
+	/* Factory setting of the servos. 1000000 is much faster with several servos. */
 	current-speed = <57600>;
 
 	dynamixel0: dynamixel0 {
 		compatible = "dynamixel-rs485";
-		servo-id = <1>;
+		/* Of servo 0 to 7. Remove the servos that are not connected. */
+		servo-ids = <1 2 3 4 5 6 7 8>;
 		reply-timeout-us = <20000>;
 		/* The USART switches to receive by itself */
 		turnaround-delay-us = <0>;

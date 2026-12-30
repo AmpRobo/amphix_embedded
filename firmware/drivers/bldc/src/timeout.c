@@ -62,13 +62,7 @@ static void iwdg_configure(uint32_t pr, uint32_t rlr)
 
 static bool threads_alive(void)
 {
-	bool ok = m_feed_counter[THREAD_MCPWM] >= MIN_THREAD_ITERATIONS;
-
-#if CAN_ENABLE
-	ok = ok && (m_feed_counter[THREAD_CANBUS] >= MIN_THREAD_ITERATIONS);
-#endif
-
-	return ok;
+	return m_feed_counter[THREAD_MCPWM] >= MIN_THREAD_ITERATIONS;
 }
 
 static THD_FUNCTION(timeout_thread, arg)

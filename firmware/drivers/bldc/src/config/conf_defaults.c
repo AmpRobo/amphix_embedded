@@ -202,31 +202,13 @@ void conf_defaults_set_mcconf(mc_configuration *conf) {
 	conf->si_battery_cells = MCCONF_SI_BATTERY_CELLS;
 	conf->si_battery_ah = MCCONF_SI_BATTERY_AH;
 	conf->si_motor_nl_current = MCCONF_SI_MOTOR_NL_CURRENT;
-	conf->bms.type = MCCONF_BMS_TYPE;
-	conf->bms.limit_mode = MCCONF_BMS_LIMIT_MODE;
-	conf->bms.t_limit_start = MCCONF_BMS_T_LIMIT_START;
-	conf->bms.t_limit_end = MCCONF_BMS_T_LIMIT_END;
-	conf->bms.soc_limit_start = MCCONF_BMS_SOC_LIMIT_START;
-	conf->bms.soc_limit_end = MCCONF_BMS_SOC_LIMIT_END;
-	conf->bms.vmin_limit_start = MCCONF_BMS_VMIN_LIMIT_START;
-	conf->bms.vmin_limit_end = MCCONF_BMS_VMIN_LIMIT_END;
-	conf->bms.vmax_limit_start = MCCONF_BMS_VMAX_LIMIT_START;
-	conf->bms.vmax_limit_end = MCCONF_BMS_VMAX_LIMIT_END;
 }
 
 void conf_defaults_set_appconf(app_configuration *conf) {
-	conf->controller_id = HW_DEFAULT_ID;
 	conf->timeout_msec = APPCONF_TIMEOUT_MSEC;
 	conf->timeout_brake_current = APPCONF_TIMEOUT_BRAKE_CURRENT;
-	conf->can_status_rate_1 = APPCONF_CAN_STATUS_RATE_1;
-	conf->can_status_rate_2 = APPCONF_CAN_STATUS_RATE_2;
-	conf->can_status_msgs_r1 = APPCONF_CAN_STATUS_MSGS_R1;
-	conf->can_status_msgs_r2 = APPCONF_CAN_STATUS_MSGS_R2;
-	conf->can_baud_rate = APPCONF_CAN_BAUD_RATE;
-	conf->pairing_done = APPCONF_PAIRING_DONE;
 	conf->permanent_uart_enabled = APPCONF_PERMANENT_UART_ENABLED;
 	conf->shutdown_mode = APPCONF_SHUTDOWN_MODE;
-	conf->can_mode = APPCONF_CAN_MODE;
 	conf->servo_out_enable = APPCONF_SERVO_OUT_ENABLE;
 	conf->kill_sw_mode = APPCONF_KILL_SW_MODE;
 	conf->app_to_use = APPCONF_APP_TO_USE;

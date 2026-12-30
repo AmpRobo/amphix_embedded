@@ -33,346 +33,473 @@ LOG_MODULE_REGISTER(amphix_dynamixel, LOG_LEVEL_INF);
 
 #define AMPHIX_DXL_DEFAULT_BAUDRATE      57600U
 
+/* Without a byte for this time, no servo is sending any more */
+#define DXL_IDLE_TIME K_MSEC(5)
+
+#define SERVO_COUNT DT_INST_PROP_LEN(0, servo_ids)
+
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) == 1,
+	     "CONFIG_AMPHIX_DYNAMIXEL requires one dynamixel-rs485 node");
+BUILD_ASSERT(SERVO_COUNT <= AMPHIX_DYNAMIXEL_MAX_SERVOS, "Too many servo-ids");
+
+#define CHECK_ID(node, prop, idx)                                                                  \
+	BUILD_ASSERT(DT_PROP_BY_IDX(node, prop, idx) <= 252, "servo-ids have to be 0 to 252");
+DT_INST_FOREACH_PROP_ELEM(0, servo_ids, CHECK_ID)
+
 struct amphix_dynamixel_config {
 	const struct device *uart;
 	/* Without a port the UART controls the transceiver direction */
 	struct gpio_dt_spec dir_gpio;
-	uint8_t servo_id;
+	uint8_t servo_ids[SERVO_COUNT];
 	uint32_t baudrate;
 	uint32_t reply_timeout_us;
 	uint32_t turnaround_delay_us;
 };
 
-struct amphix_dynamixel_data {
-	struct k_mutex lock;
+static const struct amphix_dynamixel_config bus_config = {
+	.uart = DEVICE_DT_GET(DT_INST_PARENT(0)),
+	.dir_gpio = GPIO_DT_SPEC_INST_GET_OR(0, dir_gpios, {0}),
+	.servo_ids = DT_INST_PROP(0, servo_ids),
+	.baudrate = DT_PROP_OR(DT_INST_PARENT(0), current_speed, AMPHIX_DXL_DEFAULT_BAUDRATE),
+	.reply_timeout_us = DT_INST_PROP(0, reply_timeout_us),
+	.turnaround_delay_us = DT_INST_PROP(0, turnaround_delay_us),
 };
 
-struct amphix_dynamixel_driver_api {
-	int (*ping)(const struct device *dev, uint16_t *model_number,
-		    uint8_t *firmware_version);
-	int (*get_operating_mode)(const struct device *dev, uint8_t *mode);
-	int (*set_operating_mode)(const struct device *dev, uint8_t mode);
-	int (*set_torque)(const struct device *dev, bool enable);
-	int (*get_status_return_level)(const struct device *dev, uint8_t *level);
-	int (*set_status_return_level)(const struct device *dev, uint8_t level);
-	int (*set_goal_position)(const struct device *dev, int32_t goal_position);
-	int (*get_present_position)(const struct device *dev, int32_t *position);
-	int (*get_hardware_error_status)(const struct device *dev, uint8_t *status);
-	int (*get_position_limits)(const struct device *dev, int32_t *min_pos,
-				   int32_t *max_pos);
-};
+/* For all servos, because only one packet can be on the bus */
+static K_MUTEX_DEFINE(bus_lock);
 
-BUILD_ASSERT(DT_HAS_COMPAT_STATUS_OKAY(dynamixel_rs485),
-	     "CONFIG_AMPHIX_DYNAMIXEL requires a dynamixel-rs485 node");
+/* Servos with an alert in their last status packet, bit n is servo n */
+static uint8_t bus_alerts;
 
-#define AMPHIX_DYNAMIXEL_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(dynamixel_rs485)
+/*
+ * Received bytes. The interrupt stores them, because a thread that polls the UART loses
+ * bytes when it is interrupted by the sensor or motor threads.
+ */
+K_MSGQ_DEFINE(rx_bytes, sizeof(uint8_t), 256, 1);
 
-static const struct device *const amphix_dynamixel_dev =
-	DEVICE_DT_GET(AMPHIX_DYNAMIXEL_NODE);
+/* --- UART ---------------------------------------------------------------- */
 
-static bool amphix_dynamixel_has_dir_gpio(const struct amphix_dynamixel_config *config)
+static void amphix_dynamixel_uart_isr(const struct device *uart, void *user_data)
 {
-	return config->dir_gpio.port != NULL;
+	uint8_t buffer[16];
+	int count;
+
+	ARG_UNUSED(user_data);
+
+	(void)uart_irq_update(uart);
+	while (uart_irq_rx_ready(uart) > 0) {
+		count = uart_fifo_read(uart, buffer, sizeof(buffer));
+		if (count <= 0) {
+			break;
+		}
+		for (int i = 0; i < count; i++) {
+			(void)k_msgq_put(&rx_bytes, &buffer[i], K_NO_WAIT);
+		}
+	}
 }
 
-static int amphix_dynamixel_set_direction(const struct amphix_dynamixel_config *config,
-					  int value)
+static bool amphix_dynamixel_has_dir_gpio(void)
 {
-	if (!amphix_dynamixel_has_dir_gpio(config)) {
+	return bus_config.dir_gpio.port != NULL;
+}
+
+static int amphix_dynamixel_set_direction(int value)
+{
+	if (!amphix_dynamixel_has_dir_gpio()) {
 		return 0;
 	}
 
-	return gpio_pin_set_dt(&config->dir_gpio, value);
+	return gpio_pin_set_dt(&bus_config.dir_gpio, value);
 }
 
-static const struct amphix_dynamixel_driver_api *
-amphix_dynamixel_get_api(const struct device *dev)
+static uint32_t amphix_dynamixel_tx_time_us(size_t bytes)
 {
-	return (const struct amphix_dynamixel_driver_api *)dev->api;
+	const uint64_t bits = (uint64_t)bytes * 10ULL * USEC_PER_SEC;
+
+	return (uint32_t)DIV_ROUND_UP(bits, bus_config.baudrate);
 }
 
-static void amphix_dynamixel_flush_rx(const struct device *uart)
+/*
+ * Sends an instruction packet. Returns the time in us until the first byte of the answer
+ * has to arrive, or a negative errno.
+ */
+static int amphix_dynamixel_send(uint8_t id, uint8_t instruction, const uint8_t *params,
+				 size_t param_len, bool expect_status)
 {
-	unsigned char discard;
+	uint8_t packet[AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE];
+	uint32_t tx_time_us;
+	size_t len;
+	int ret;
 
-	while (uart_poll_in(uart, &discard) == 0) {
+	len = amphix_dynamixel_build_instruction_packet(id, instruction, params, param_len,
+							packet, sizeof(packet));
+	if (len == 0U) {
+		return -EINVAL;
 	}
-}
+	tx_time_us = amphix_dynamixel_tx_time_us(len);
 
-static uint32_t amphix_dynamixel_tx_time_us(const struct amphix_dynamixel_config *config,
-					    size_t bytes)
-{
-	uint64_t bits = (uint64_t)bytes * 10ULL * USEC_PER_SEC;
+	k_msgq_purge(&rx_bytes);
 
-	return (uint32_t)((bits + config->baudrate - 1U) / config->baudrate);
-}
+	ret = amphix_dynamixel_set_direction(1);
+	if (ret < 0) {
+		return ret;
+	}
 
-static const char *
-amphix_dynamixel_dir_mode_name(const struct amphix_dynamixel_config *config)
-{
-	return amphix_dynamixel_has_dir_gpio(config) ? "manual-dir" : "uart-de";
-}
+	for (size_t i = 0U; i < len; ++i) {
+		uart_poll_out(bus_config.uart, packet[i]);
+	}
 
-static int amphix_dynamixel_wait_byte(const struct amphix_dynamixel_config *config,
-				      uint8_t *byte)
-{
-	int64_t deadline_ms =
-		k_uptime_get() +
-		MAX(1, (int32_t)DIV_ROUND_UP(config->reply_timeout_us, 1000U));
-
-	while (k_uptime_get() < deadline_ms) {
-		if (uart_poll_in(config->uart, byte) == 0) {
-			return 0;
+	/* Now some of the bytes may still be in the FIFO of the UART */
+	if (amphix_dynamixel_has_dir_gpio()) {
+		k_busy_wait(tx_time_us);
+		ret = amphix_dynamixel_set_direction(0);
+		if (ret < 0) {
+			return ret;
 		}
-
-		k_busy_wait(50U);
+		k_busy_wait(bus_config.turnaround_delay_us);
+	} else if (!expect_status) {
+		k_usleep((int32_t)tx_time_us);
 	}
 
-	return -ETIMEDOUT;
+	return (int)(tx_time_us + bus_config.reply_timeout_us);
 }
 
-static int amphix_dynamixel_receive_status(const struct amphix_dynamixel_config *config,
-					   uint8_t *buffer, size_t *buffer_len)
+/* Receives a status packet, whose first byte has to arrive within timeout_us */
+static int amphix_dynamixel_receive(int timeout_us, struct amphix_dynamixel_status_packet *status)
 {
-	uint8_t window[4] = {0};
-	size_t seen = 0U;
+	static const uint8_t header[AMPHIX_DYNAMIXEL_HEADER_SIZE] = {0xFFU, 0xFFU, 0xFDU, 0x00U};
+	uint8_t packet[AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE];
+	size_t len = 7U; /* Up to the length field */
 	size_t pos = 0U;
-	uint16_t length;
-	uint8_t byte;
-	int ret;
 
-	while (true) {
-		ret = amphix_dynamixel_wait_byte(config, &byte);
-		if (ret < 0) {
-			if (ret == -ETIMEDOUT) {
-				LOG_WRN("Dynamixel status header timeout: id=%u baud=%u timeout_us=%u mode=%s",
-					(unsigned int)config->servo_id,
-					(unsigned int)config->baudrate,
-					(unsigned int)config->reply_timeout_us,
-					amphix_dynamixel_dir_mode_name(config));
-			}
-			return ret;
+	while (pos < len) {
+		if (k_msgq_get(&rx_bytes, &packet[pos], K_USEC(timeout_us)) != 0) {
+			return -ETIMEDOUT;
 		}
-
-		if (seen < ARRAY_SIZE(window)) {
-			window[seen++] = byte;
-		} else {
-			memmove(&window[0], &window[1], ARRAY_SIZE(window) - 1U);
-			window[ARRAY_SIZE(window) - 1U] = byte;
-		}
-
-		if ((seen == ARRAY_SIZE(window)) &&
-		    (window[0] == 0xFFU) &&
-		    (window[1] == 0xFFU) &&
-		    (window[2] == 0xFDU) &&
-		    (window[3] == 0x00U)) {
-			memcpy(buffer, window, ARRAY_SIZE(window));
-			break;
-		}
-	}
-
-	pos = 4U;
-	while (pos < 7U) {
-		ret = amphix_dynamixel_wait_byte(config, &buffer[pos]);
-		if (ret < 0) {
-			if (ret == -ETIMEDOUT) {
-				LOG_WRN("Dynamixel status length timeout after header: id=%u pos=%u",
-					(unsigned int)config->servo_id,
-					(unsigned int)pos);
-			}
-			return ret;
-		}
+		timeout_us = (int)bus_config.reply_timeout_us;
 		pos++;
-	}
 
-	length = sys_get_le16(&buffer[5]);
-	if ((7U + length) > AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE) {
-		return -EMSGSIZE;
-	}
-
-	while (pos < (size_t)(7U + length)) {
-		ret = amphix_dynamixel_wait_byte(config, &buffer[pos]);
-		if (ret < 0) {
-			if (ret == -ETIMEDOUT) {
-				LOG_WRN("Dynamixel status payload timeout: id=%u expected=%u received=%u",
-					(unsigned int)config->servo_id,
-					(unsigned int)(7U + length),
-					(unsigned int)pos);
+		if (pos == sizeof(header) && memcmp(packet, header, sizeof(header)) != 0) {
+			/* Look for the header one byte later */
+			memmove(&packet[0], &packet[1], --pos);
+		} else if (pos == 7U) {
+			len = 7U + sys_get_le16(&packet[5]);
+			if (len > sizeof(packet)) {
+				return -EMSGSIZE;
 			}
-			return ret;
 		}
-		pos++;
 	}
 
-	*buffer_len = pos;
-	return 0;
+	return amphix_dynamixel_parse_status_packet(packet, len, status);
 }
 
-static int amphix_dynamixel_transaction(const struct device *dev, uint8_t instruction,
-					const uint8_t *params, size_t param_len,
-					bool expect_status,
-					struct amphix_dynamixel_status_packet *status)
+/* Returns the result in a status packet of this servo */
+static int amphix_dynamixel_check_status(uint8_t servo,
+					 const struct amphix_dynamixel_status_packet *status)
 {
-	const struct amphix_dynamixel_config *config = dev->config;
-	struct amphix_dynamixel_data *data = dev->data;
-	uint8_t tx_buffer[AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE];
-	uint8_t rx_buffer[AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE];
-	size_t tx_len;
-	size_t rx_len;
-	int ret;
+	/* The servo may be polled, so only log the change */
+	if (status->alert && (bus_alerts & BIT(servo)) == 0U) {
+		LOG_WRN("舵机 %u (ID %u) 返回硬件告警位, error=0x%02x", servo, status->id,
+			status->error);
+	}
+	WRITE_BIT(bus_alerts, servo, status->alert);
 
-	tx_len = amphix_dynamixel_build_instruction_packet(config->servo_id, instruction,
-							   params, param_len,
-							   tx_buffer,
-							   sizeof(tx_buffer));
-	if (tx_len == 0U) {
+	return amphix_dynamixel_map_status_error(status->error);
+}
+
+/* --- instructions for one servo ------------------------------------------- */
+
+static int amphix_dynamixel_check_servo(uint8_t servo)
+{
+	if (servo >= SERVO_COUNT) {
 		return -EINVAL;
 	}
 
-	k_mutex_lock(&data->lock, K_FOREVER);
+	return amphix_dynamixel_init();
+}
 
-	amphix_dynamixel_flush_rx(config->uart);
+/* Without a status pointer the servo is not expected to answer */
+static int amphix_dynamixel_transaction(uint8_t servo, uint8_t instruction, const uint8_t *params,
+					size_t param_len,
+					struct amphix_dynamixel_status_packet *status)
+{
+	uint8_t id;
+	int ret;
 
-	ret = amphix_dynamixel_set_direction(config, 1);
+	ret = amphix_dynamixel_check_servo(servo);
 	if (ret < 0) {
-		goto out_unlock;
+		return ret;
+	}
+	id = bus_config.servo_ids[servo];
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+
+	ret = amphix_dynamixel_send(id, instruction, params, param_len, status != NULL);
+	if (ret >= 0) {
+		ret = (status != NULL) ? amphix_dynamixel_receive(ret, status) : 0;
+	}
+	if (ret == 0 && status != NULL) {
+		ret = (status->id == id) ? amphix_dynamixel_check_status(servo, status) : -ENOMSG;
 	}
 
-	for (size_t i = 0U; i < tx_len; ++i) {
-		uart_poll_out(config->uart, tx_buffer[i]);
-	}
+	k_mutex_unlock(&bus_lock);
 
-	k_busy_wait(amphix_dynamixel_tx_time_us(config, tx_len));
-
-	ret = amphix_dynamixel_set_direction(config, 0);
 	if (ret < 0) {
-		goto out_unlock;
+		LOG_DBG("Servo %u (ID %u) instruction 0x%02x failed: %d", servo, id, instruction,
+			ret);
 	}
 
-	k_busy_wait(config->turnaround_delay_us);
-
-	if (!expect_status) {
-		ret = 0;
-		goto out_unlock;
-	}
-
-	ret = amphix_dynamixel_receive_status(config, rx_buffer, &rx_len);
-	if (ret < 0) {
-		if (ret == -ETIMEDOUT) {
-			LOG_WRN("Dynamixel instruction 0x%02x timed out waiting for reply: id=%u tx_len=%u turnaround_us=%u",
-				(unsigned int)instruction,
-				(unsigned int)config->servo_id,
-				(unsigned int)tx_len,
-				(unsigned int)config->turnaround_delay_us);
-		}
-		goto out_unlock;
-	}
-
-	ret = amphix_dynamixel_parse_status_packet(rx_buffer, rx_len, status);
-	if (ret < 0) {
-		goto out_unlock;
-	}
-
-	if (status->id != config->servo_id) {
-		ret = -ENOMSG;
-		goto out_unlock;
-	}
-
-	if (status->alert) {
-		LOG_WRN("舵机返回硬件告警位, error=0x%02x", status->error);
-	}
-
-	ret = amphix_dynamixel_map_status_error(status->error);
-
-out_unlock:
-	k_mutex_unlock(&data->lock);
 	return ret;
 }
 
-static int amphix_dynamixel_read_u8(const struct device *dev, uint16_t address,
-				    uint8_t *value)
+static int amphix_dynamixel_read(uint8_t servo, uint16_t address, uint8_t *buffer, size_t len)
 {
 	struct amphix_dynamixel_status_packet status = {0};
 	uint8_t params[4];
+	int ret;
+
+	sys_put_le16(address, &params[0]);
+	sys_put_le16((uint16_t)len, &params[2]);
+
+	ret = amphix_dynamixel_transaction(servo, AMPHIX_DYNAMIXEL_INST_READ, params,
+					   sizeof(params), &status);
+	if (ret < 0) {
+		return ret;
+	}
+
+	if (status.param_len != len) {
+		return -EMSGSIZE;
+	}
+
+	memcpy(buffer, status.params, len);
+	return 0;
+}
+
+static int amphix_dynamixel_read_u8(uint8_t servo, uint16_t address, uint8_t *value)
+{
+	if (value == NULL) {
+		return -EINVAL;
+	}
+
+	return amphix_dynamixel_read(servo, address, value, sizeof(*value));
+}
+
+static int amphix_dynamixel_read_le32(uint8_t servo, uint16_t address, int32_t *value)
+{
+	uint8_t buffer[4];
 	int ret;
 
 	if (value == NULL) {
 		return -EINVAL;
 	}
 
-	sys_put_le16(address, &params[0]);
-	sys_put_le16(1U, &params[2]);
-
-	ret = amphix_dynamixel_transaction(dev, AMPHIX_DYNAMIXEL_INST_READ, params,
-					   sizeof(params), true, &status);
+	ret = amphix_dynamixel_read(servo, address, buffer, sizeof(buffer));
 	if (ret < 0) {
 		return ret;
 	}
 
-	if (status.param_len != 1U) {
-		return -EMSGSIZE;
-	}
-
-	*value = status.params[0];
+	*value = (int32_t)sys_get_le32(buffer);
 	return 0;
 }
 
-static int amphix_dynamixel_read_le32(const struct device *dev, uint16_t address,
-				      int32_t *value)
+static int amphix_dynamixel_write(uint8_t servo, uint16_t address, const uint8_t *payload,
+				  size_t payload_len, bool expect_status)
 {
 	struct amphix_dynamixel_status_packet status = {0};
-	uint8_t params[4];
-	int ret;
+	uint8_t params[2U + 4U];
 
-	if (value == NULL) {
-		return -EINVAL;
-	}
-
-	sys_put_le16(address, &params[0]);
-	sys_put_le16(4U, &params[2]);
-
-	ret = amphix_dynamixel_transaction(dev, AMPHIX_DYNAMIXEL_INST_READ, params,
-					   sizeof(params), true, &status);
-	if (ret < 0) {
-		return ret;
-	}
-
-	if (status.param_len != 4U) {
-		return -EMSGSIZE;
-	}
-
-	*value = (int32_t)sys_get_le32(status.params);
-	return 0;
-}
-
-static int amphix_dynamixel_write(const struct device *dev, uint16_t address,
-				  const uint8_t *payload, size_t payload_len,
-				  bool expect_status)
-{
-	struct amphix_dynamixel_status_packet status = {0};
-	uint8_t params[2U + AMPHIX_DYNAMIXEL_MAX_PARAMS];
-
-	if ((payload == NULL) || (payload_len > AMPHIX_DYNAMIXEL_MAX_PARAMS)) {
+	if (payload_len > sizeof(params) - 2U) {
 		return -EINVAL;
 	}
 
 	sys_put_le16(address, &params[0]);
 	memcpy(&params[2], payload, payload_len);
 
-	return amphix_dynamixel_transaction(dev, AMPHIX_DYNAMIXEL_INST_WRITE, params,
-					    payload_len + 2U, expect_status,
-					    expect_status ? &status : NULL);
+	return amphix_dynamixel_transaction(servo, AMPHIX_DYNAMIXEL_INST_WRITE, params,
+					    payload_len + 2U, expect_status ? &status : NULL);
 }
 
-static int amphix_dynamixel_dev_ping(const struct device *dev,
-				     uint16_t *model_number,
-				     uint8_t *firmware_version)
+/* --- instructions for several servos --------------------------------------- */
+
+/* Writes len bytes to each servo, from data + n * len for servo n. They do not answer. */
+static int amphix_dynamixel_sync_write(uint8_t servos, uint16_t address, const uint8_t *data,
+				       size_t len)
+{
+	uint8_t params[AMPHIX_DYNAMIXEL_MAX_PARAMS];
+	size_t pos = 4U;
+	int ret;
+
+	sys_put_le16(address, &params[0]);
+	sys_put_le16((uint16_t)len, &params[2]);
+
+	for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+		if ((servos & BIT(i)) == 0U) {
+			continue;
+		}
+		if (pos + 1U + len > sizeof(params)) {
+			return -EINVAL;
+		}
+		params[pos++] = bus_config.servo_ids[i];
+		memcpy(&params[pos], &data[i * len], len);
+		pos += len;
+	}
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+	ret = amphix_dynamixel_send(AMPHIX_DYNAMIXEL_BROADCAST_ID, AMPHIX_DYNAMIXEL_INST_SYNC_WRITE,
+				    params, pos, false);
+	k_mutex_unlock(&bus_lock);
+
+	return MIN(ret, 0);
+}
+
+/*
+ * Reads len bytes from each servo to data + n * len for servo n. The servos answer one
+ * after the other. If one does not answer, those behind it may not answer either, so they
+ * are asked again.
+ */
+static void amphix_dynamixel_sync_read(uint8_t servos, uint16_t address, uint8_t *data,
+				       size_t len, int results[])
+{
+	struct amphix_dynamixel_status_packet status;
+	uint8_t params[4U + SERVO_COUNT];
+
+	sys_put_le16(address, &params[0]);
+	sys_put_le16((uint16_t)len, &params[2]);
+
+	k_mutex_lock(&bus_lock, K_FOREVER);
+
+	while (servos != 0U) {
+		size_t pos = 4U;
+		int timeout_us;
+
+		for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+			if ((servos & BIT(i)) != 0U) {
+				params[pos++] = bus_config.servo_ids[i];
+			}
+		}
+		timeout_us = amphix_dynamixel_send(AMPHIX_DYNAMIXEL_BROADCAST_ID,
+						   AMPHIX_DYNAMIXEL_INST_SYNC_READ, params, pos,
+						   true);
+
+		while (servos != 0U) {
+			const uint8_t servo = (uint8_t)(find_lsb_set(servos) - 1U);
+			int ret = timeout_us;
+
+			if (ret >= 0) {
+				ret = amphix_dynamixel_receive(timeout_us, &status);
+			}
+			if (ret == 0 && status.id != bus_config.servo_ids[servo]) {
+				/* From a servo behind this one */
+				ret = -ETIMEDOUT;
+			}
+
+			servos &= ~BIT(servo);
+			results[servo] = ret;
+			if (ret < 0) {
+				uint8_t discard;
+
+				while (k_msgq_get(&rx_bytes, &discard, DXL_IDLE_TIME) == 0) {
+				}
+				break;
+			}
+
+			ret = amphix_dynamixel_check_status(servo, &status);
+			if (ret == 0 && status.param_len != len) {
+				ret = -EMSGSIZE;
+			}
+			if (ret == 0) {
+				memcpy(&data[servo * len], status.params, len);
+			}
+			results[servo] = ret;
+			timeout_us = (int)bus_config.reply_timeout_us;
+		}
+	}
+
+	k_mutex_unlock(&bus_lock);
+}
+
+/* --- public functions ------------------------------------------------------ */
+
+static int amphix_dynamixel_device_init(const struct device *dev)
+{
+	const struct uart_config uart_cfg = {
+		.baudrate = bus_config.baudrate,
+		.parity = UART_CFG_PARITY_NONE,
+		.stop_bits = UART_CFG_STOP_BITS_1,
+		.data_bits = UART_CFG_DATA_BITS_8,
+		/* The UART drives its DE pin only in RS-485 mode */
+		.flow_ctrl = amphix_dynamixel_has_dir_gpio() ? UART_CFG_FLOW_CTRL_NONE
+							     : UART_CFG_FLOW_CTRL_RS485,
+	};
+	int ret;
+
+	ARG_UNUSED(dev);
+
+	if (!device_is_ready(bus_config.uart)) {
+		LOG_ERR("Dynamixel UART 未就绪");
+		return -ENODEV;
+	}
+
+	if (amphix_dynamixel_has_dir_gpio() && !gpio_is_ready_dt(&bus_config.dir_gpio)) {
+		LOG_ERR("Dynamixel 方向 GPIO 未就绪");
+		return -ENODEV;
+	}
+
+	if (bus_config.baudrate == 0U) {
+		return -EINVAL;
+	}
+
+	ret = uart_configure(bus_config.uart, &uart_cfg);
+	if (ret < 0) {
+		LOG_ERR("Dynamixel UART 配置失败: %d", ret);
+		return ret;
+	}
+
+	if (amphix_dynamixel_has_dir_gpio()) {
+		ret = gpio_pin_configure_dt(&bus_config.dir_gpio, GPIO_OUTPUT_INACTIVE);
+		if (ret < 0) {
+			return ret;
+		}
+	}
+
+	ret = uart_irq_callback_set(bus_config.uart, amphix_dynamixel_uart_isr);
+	if (ret < 0) {
+		LOG_ERR("Dynamixel UART 中断配置失败: %d", ret);
+		return ret;
+	}
+	uart_irq_rx_enable(bus_config.uart);
+
+	LOG_INF("Dynamixel bus on %s @ %u, %u servos, dir=%s", bus_config.uart->name,
+		(unsigned int)bus_config.baudrate, (unsigned int)SERVO_COUNT,
+		amphix_dynamixel_has_dir_gpio() ? "GPIO" : "UART DE");
+
+	return 0;
+}
+
+DEVICE_DT_INST_DEFINE(0, amphix_dynamixel_device_init, NULL, NULL, NULL, POST_KERNEL,
+		      CONFIG_KERNEL_INIT_PRIORITY_DEVICE, NULL);
+
+int amphix_dynamixel_init(void)
+{
+	return device_is_ready(DEVICE_DT_INST_GET(0)) ? 0 : -ENODEV;
+}
+
+uint8_t amphix_dynamixel_count(void)
+{
+	return SERVO_COUNT;
+}
+
+uint8_t amphix_dynamixel_id(uint8_t servo)
+{
+	return (servo < SERVO_COUNT) ? bus_config.servo_ids[servo] : AMPHIX_DYNAMIXEL_BROADCAST_ID;
+}
+
+int amphix_dynamixel_ping(uint8_t servo, uint16_t *model_number, uint8_t *firmware_version)
 {
 	struct amphix_dynamixel_status_packet status = {0};
 	int ret;
 
-	ret = amphix_dynamixel_transaction(dev, AMPHIX_DYNAMIXEL_INST_PING, NULL, 0U,
-					   true, &status);
+	ret = amphix_dynamixel_transaction(servo, AMPHIX_DYNAMIXEL_INST_PING, NULL, 0U, &status);
 	if (ret < 0) {
 		return ret;
 	}
@@ -392,35 +519,29 @@ static int amphix_dynamixel_dev_ping(const struct device *dev,
 	return 0;
 }
 
-static int amphix_dynamixel_dev_get_operating_mode(const struct device *dev,
-						   uint8_t *mode)
+int amphix_dynamixel_get_operating_mode(uint8_t servo, uint8_t *mode)
 {
-	return amphix_dynamixel_read_u8(dev, DXL_ADDR_OPERATING_MODE, mode);
+	return amphix_dynamixel_read_u8(servo, DXL_ADDR_OPERATING_MODE, mode);
 }
 
-static int amphix_dynamixel_dev_set_operating_mode(const struct device *dev,
-						   uint8_t mode)
+int amphix_dynamixel_set_operating_mode(uint8_t servo, uint8_t mode)
 {
-	return amphix_dynamixel_write(dev, DXL_ADDR_OPERATING_MODE, &mode,
-				      sizeof(mode), true);
+	return amphix_dynamixel_write(servo, DXL_ADDR_OPERATING_MODE, &mode, sizeof(mode), true);
 }
 
-static int amphix_dynamixel_dev_set_torque(const struct device *dev, bool enable)
+int amphix_dynamixel_set_torque(uint8_t servo, bool enable)
 {
-	uint8_t value = enable ? 1U : 0U;
+	const uint8_t value = enable ? 1U : 0U;
 
-	return amphix_dynamixel_write(dev, DXL_ADDR_TORQUE_ENABLE, &value,
-				      sizeof(value), true);
+	return amphix_dynamixel_write(servo, DXL_ADDR_TORQUE_ENABLE, &value, sizeof(value), true);
 }
 
-static int amphix_dynamixel_dev_get_status_return_level(const struct device *dev,
-							uint8_t *level)
+int amphix_dynamixel_get_status_return_level(uint8_t servo, uint8_t *level)
 {
-	return amphix_dynamixel_read_u8(dev, DXL_ADDR_STATUS_RETURN_LEVEL, level);
+	return amphix_dynamixel_read_u8(servo, DXL_ADDR_STATUS_RETURN_LEVEL, level);
 }
 
-static int amphix_dynamixel_dev_set_status_return_level(const struct device *dev,
-							uint8_t level)
+int amphix_dynamixel_set_status_return_level(uint8_t servo, uint8_t level)
 {
 	uint8_t actual_level;
 	int ret;
@@ -430,15 +551,15 @@ static int amphix_dynamixel_dev_set_status_return_level(const struct device *dev
 	}
 
 	if (level == 2U) {
-		ret = amphix_dynamixel_write(dev, DXL_ADDR_STATUS_RETURN_LEVEL, &level,
+		ret = amphix_dynamixel_write(servo, DXL_ADDR_STATUS_RETURN_LEVEL, &level,
 					     sizeof(level), false);
 		if (ret < 0) {
 			return ret;
 		}
 
-		k_busy_wait(1000U);
-		ret = amphix_dynamixel_read_u8(dev, DXL_ADDR_STATUS_RETURN_LEVEL,
-					       &actual_level);
+		/* It depends on the old level whether the servo answers, so let it finish */
+		k_msleep(5);
+		ret = amphix_dynamixel_read_u8(servo, DXL_ADDR_STATUS_RETURN_LEVEL, &actual_level);
 		if (ret < 0) {
 			return ret;
 		}
@@ -446,265 +567,123 @@ static int amphix_dynamixel_dev_set_status_return_level(const struct device *dev
 		return (actual_level == level) ? 0 : -EIO;
 	}
 
-	return amphix_dynamixel_write(dev, DXL_ADDR_STATUS_RETURN_LEVEL, &level,
-				      sizeof(level), true);
+	return amphix_dynamixel_write(servo, DXL_ADDR_STATUS_RETURN_LEVEL, &level, sizeof(level),
+				      true);
 }
 
-static int amphix_dynamixel_dev_set_goal_position(const struct device *dev,
-						  int32_t goal_position)
+int amphix_dynamixel_set_goal_position(uint8_t servo, int32_t goal_position)
 {
 	uint8_t payload[4];
 
 	sys_put_le32((uint32_t)goal_position, payload);
-	return amphix_dynamixel_write(dev, DXL_ADDR_GOAL_POSITION, payload,
-				      sizeof(payload), true);
+	return amphix_dynamixel_write(servo, DXL_ADDR_GOAL_POSITION, payload, sizeof(payload),
+				      true);
 }
 
-static int amphix_dynamixel_dev_get_present_position(const struct device *dev,
-						     int32_t *position)
+int amphix_dynamixel_get_present_position(uint8_t servo, int32_t *position)
 {
-	return amphix_dynamixel_read_le32(dev, DXL_ADDR_PRESENT_POSITION, position);
+	return amphix_dynamixel_read_le32(servo, DXL_ADDR_PRESENT_POSITION, position);
 }
 
-static int amphix_dynamixel_dev_get_hardware_error_status(const struct device *dev,
-							  uint8_t *status)
+int amphix_dynamixel_get_hardware_error_status(uint8_t servo, uint8_t *status)
 {
-	return amphix_dynamixel_read_u8(dev, DXL_ADDR_HARDWARE_ERROR, status);
+	return amphix_dynamixel_read_u8(servo, DXL_ADDR_HARDWARE_ERROR, status);
 }
 
-static int amphix_dynamixel_dev_get_position_limits(const struct device *dev,
-						    int32_t *min_pos,
-						    int32_t *max_pos)
+int amphix_dynamixel_get_position_limits(uint8_t servo, int32_t *min_pos, int32_t *max_pos)
 {
+	const int ret = amphix_dynamixel_read_le32(servo, DXL_ADDR_MIN_POSITION_LIMIT, min_pos);
+
+	return (ret < 0) ? ret
+			 : amphix_dynamixel_read_le32(servo, DXL_ADDR_MAX_POSITION_LIMIT, max_pos);
+}
+
+void amphix_dynamixel_get_states(uint8_t servos, struct amphix_dynamixel_state states[],
+				 int results[])
+{
+	/* One read for the torque and the error */
+	uint8_t regs[SERVO_COUNT][DXL_ADDR_HARDWARE_ERROR - DXL_ADDR_TORQUE_ENABLE + 1U];
+	uint8_t positions[SERVO_COUNT][4];
+
+	servos &= BIT_MASK(SERVO_COUNT);
+
+	amphix_dynamixel_sync_read(servos, DXL_ADDR_TORQUE_ENABLE, &regs[0][0], sizeof(regs[0]),
+				   results);
+	for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+		if ((servos & BIT(i)) != 0U && results[i] < 0) {
+			servos &= ~BIT(i);
+		}
+	}
+
+	amphix_dynamixel_sync_read(servos, DXL_ADDR_PRESENT_POSITION, &positions[0][0],
+				   sizeof(positions[0]), results);
+	for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+		if ((servos & BIT(i)) != 0U && results[i] == 0) {
+			states[i].torque = regs[i][0] != 0U;
+			states[i].hardware_error =
+				regs[i][DXL_ADDR_HARDWARE_ERROR - DXL_ADDR_TORQUE_ENABLE];
+			states[i].position = (int32_t)sys_get_le32(positions[i]);
+		}
+	}
+}
+
+void amphix_dynamixel_set_goal_positions(uint8_t servos, const int32_t goal_positions[],
+					 int results[])
+{
+	uint8_t goals[SERVO_COUNT][4];
+	uint8_t actual[SERVO_COUNT][4];
 	int ret;
 
-	if ((min_pos == NULL) || (max_pos == NULL)) {
-		return -EINVAL;
+	servos &= BIT_MASK(SERVO_COUNT);
+
+	for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+		if ((servos & BIT(i)) != 0U) {
+			sys_put_le32((uint32_t)goal_positions[i], goals[i]);
+		}
 	}
 
-	ret = amphix_dynamixel_read_le32(dev, DXL_ADDR_MIN_POSITION_LIMIT, min_pos);
-	if (ret < 0) {
-		return ret;
+	ret = amphix_dynamixel_sync_write(servos, DXL_ADDR_GOAL_POSITION, &goals[0][0],
+					  sizeof(goals[0]));
+	if (ret == 0) {
+		/* The servos do not confirm a sync write */
+		amphix_dynamixel_sync_read(servos, DXL_ADDR_GOAL_POSITION, &actual[0][0],
+					   sizeof(actual[0]), results);
 	}
 
-	ret = amphix_dynamixel_read_le32(dev, DXL_ADDR_MAX_POSITION_LIMIT, max_pos);
-	if (ret < 0) {
-		return ret;
+	for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+		if ((servos & BIT(i)) == 0U) {
+			continue;
+		}
+		if (ret < 0) {
+			results[i] = ret;
+		} else if (results[i] == 0 && memcmp(actual[i], goals[i], sizeof(goals[i])) != 0) {
+			results[i] = -EIO;
+		}
 	}
-
-	return 0;
 }
 
-static int amphix_dynamixel_device_init(const struct device *dev)
+void amphix_dynamixel_torque_off(uint8_t servos, int results[])
 {
-	const struct amphix_dynamixel_config *config = dev->config;
-	struct amphix_dynamixel_data *data = dev->data;
-	const struct uart_config uart_cfg = {
-		.baudrate = config->baudrate,
-		.parity = UART_CFG_PARITY_NONE,
-		.stop_bits = UART_CFG_STOP_BITS_1,
-		.data_bits = UART_CFG_DATA_BITS_8,
-		/* The UART drives its DE pin only in RS-485 mode */
-		.flow_ctrl = amphix_dynamixel_has_dir_gpio(config)
-				     ? UART_CFG_FLOW_CTRL_NONE
-				     : UART_CFG_FLOW_CTRL_RS485,
-	};
+	const uint8_t off[SERVO_COUNT] = {0};
+	uint8_t actual[SERVO_COUNT];
 	int ret;
 
-	if (!device_is_ready(config->uart)) {
-		LOG_ERR("Dynamixel UART 未就绪");
-		return -ENODEV;
+	servos &= BIT_MASK(SERVO_COUNT);
+
+	ret = amphix_dynamixel_sync_write(servos, DXL_ADDR_TORQUE_ENABLE, off, sizeof(off[0]));
+	if (ret == 0) {
+		amphix_dynamixel_sync_read(servos, DXL_ADDR_TORQUE_ENABLE, actual, sizeof(actual[0]),
+					   results);
 	}
 
-	if (amphix_dynamixel_has_dir_gpio(config) &&
-	    !gpio_is_ready_dt(&config->dir_gpio)) {
-		LOG_ERR("Dynamixel 方向 GPIO 未就绪");
-		return -ENODEV;
+	for (uint8_t i = 0U; i < SERVO_COUNT; i++) {
+		if ((servos & BIT(i)) == 0U) {
+			continue;
+		}
+		if (ret < 0) {
+			results[i] = ret;
+		} else if (results[i] == 0 && actual[i] != 0U) {
+			results[i] = -EIO;
+		}
 	}
-
-	if (config->baudrate == 0U) {
-		return -EINVAL;
-	}
-
-	k_mutex_init(&data->lock);
-
-	ret = uart_configure(config->uart, &uart_cfg);
-	if (ret < 0) {
-		LOG_ERR("Dynamixel UART 配置失败: %d", ret);
-		return ret;
-	}
-
-	if (!amphix_dynamixel_has_dir_gpio(config)) {
-		LOG_INF("Dynamixel bus on %s @ %u, id=%u, dir=UART DE",
-			config->uart->name,
-			(unsigned int)config->baudrate,
-			(unsigned int)config->servo_id);
-		return 0;
-	}
-
-	ret = gpio_pin_configure_dt(&config->dir_gpio, GPIO_OUTPUT_INACTIVE);
-	if (ret < 0) {
-		return ret;
-	}
-
-	LOG_INF("Dynamixel bus on %s @ %u, id=%u, dir=%s pin=%u",
-		config->uart->name,
-		(unsigned int)config->baudrate,
-		(unsigned int)config->servo_id,
-		config->dir_gpio.port->name,
-		(unsigned int)config->dir_gpio.pin);
-
-	return 0;
-}
-
-static const struct amphix_dynamixel_driver_api amphix_dynamixel_api = {
-	.ping = amphix_dynamixel_dev_ping,
-	.get_operating_mode = amphix_dynamixel_dev_get_operating_mode,
-	.set_operating_mode = amphix_dynamixel_dev_set_operating_mode,
-	.set_goal_position = amphix_dynamixel_dev_set_goal_position,
-	.set_torque = amphix_dynamixel_dev_set_torque,
-	.get_status_return_level = amphix_dynamixel_dev_get_status_return_level,
-	.set_status_return_level = amphix_dynamixel_dev_set_status_return_level,
-	.get_hardware_error_status = amphix_dynamixel_dev_get_hardware_error_status,
-	.get_present_position = amphix_dynamixel_dev_get_present_position,
-	.get_position_limits = amphix_dynamixel_dev_get_position_limits,
-};
-
-#define AMPHIX_DYNAMIXEL_DEFINE(inst)                                              \
-	static struct amphix_dynamixel_data amphix_dynamixel_data_##inst;          \
-	static const struct amphix_dynamixel_config amphix_dynamixel_config_##inst = { \
-		.uart = DEVICE_DT_GET(DT_INST_PARENT(inst)),                        \
-		.dir_gpio = GPIO_DT_SPEC_INST_GET_OR(inst, dir_gpios, {0}),         \
-		.servo_id = DT_INST_PROP(inst, servo_id),                           \
-		.baudrate = DT_PROP_OR(DT_INST_PARENT(inst), current_speed,         \
-				      AMPHIX_DXL_DEFAULT_BAUDRATE),                   \
-		.reply_timeout_us = DT_INST_PROP(inst, reply_timeout_us),           \
-		.turnaround_delay_us = DT_INST_PROP(inst, turnaround_delay_us),     \
-	};                                                                         \
-	DEVICE_DT_INST_DEFINE(inst, amphix_dynamixel_device_init, NULL,             \
-			      &amphix_dynamixel_data_##inst,                       \
-			      &amphix_dynamixel_config_##inst, POST_KERNEL,        \
-			      CONFIG_KERNEL_INIT_PRIORITY_DEVICE,                \
-			      &amphix_dynamixel_api)
-
-DT_INST_FOREACH_STATUS_OKAY(AMPHIX_DYNAMIXEL_DEFINE);
-
-int amphix_dynamixel_init(void)
-{
-	return device_is_ready(amphix_dynamixel_dev) ? 0 : -ENODEV;
-}
-
-int amphix_dynamixel_ping(uint16_t *model_number, uint8_t *firmware_version)
-{
-	const struct amphix_dynamixel_driver_api *api = amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->ping(amphix_dynamixel_dev, model_number, firmware_version);
-}
-
-int amphix_dynamixel_get_operating_mode(uint8_t *mode)
-{
-	const struct amphix_dynamixel_driver_api *api =
-		amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->get_operating_mode(amphix_dynamixel_dev, mode);
-}
-
-int amphix_dynamixel_set_operating_mode(uint8_t mode)
-{
-	const struct amphix_dynamixel_driver_api *api =
-		amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->set_operating_mode(amphix_dynamixel_dev, mode);
-}
-
-int amphix_dynamixel_set_torque(bool enable)
-{
-	const struct amphix_dynamixel_driver_api *api = amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->set_torque(amphix_dynamixel_dev, enable);
-}
-
-int amphix_dynamixel_get_status_return_level(uint8_t *level)
-{
-	const struct amphix_dynamixel_driver_api *api =
-		amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->get_status_return_level(amphix_dynamixel_dev, level);
-}
-
-int amphix_dynamixel_set_status_return_level(uint8_t level)
-{
-	const struct amphix_dynamixel_driver_api *api =
-		amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->set_status_return_level(amphix_dynamixel_dev, level);
-}
-
-int amphix_dynamixel_set_goal_position(int32_t goal_position)
-{
-	const struct amphix_dynamixel_driver_api *api = amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->set_goal_position(amphix_dynamixel_dev, goal_position);
-}
-
-int amphix_dynamixel_get_present_position(int32_t *position)
-{
-	const struct amphix_dynamixel_driver_api *api = amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->get_present_position(amphix_dynamixel_dev, position);
-}
-
-int amphix_dynamixel_get_hardware_error_status(uint8_t *status)
-{
-	const struct amphix_dynamixel_driver_api *api = amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->get_hardware_error_status(amphix_dynamixel_dev, status);
-}
-
-int amphix_dynamixel_get_position_limits(int32_t *min_pos, int32_t *max_pos)
-{
-	const struct amphix_dynamixel_driver_api *api =
-		amphix_dynamixel_get_api(amphix_dynamixel_dev);
-
-	if (!device_is_ready(amphix_dynamixel_dev)) {
-		return -ENODEV;
-	}
-
-	return api->get_position_limits(amphix_dynamixel_dev, min_pos, max_pos);
 }

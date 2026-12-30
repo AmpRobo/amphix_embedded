@@ -27,6 +27,28 @@
 - `GND` -> 收发器 `GND`
 - 舵机 `V+` 只接外部舵机电源，不接 XIAO 或收发器 `VCC`
 
+## 多个舵机
+
+一条总线最多接 8 个舵机，设备树的 `servo-ids` 列出它们的 Dynamixel ID：
+
+```dts
+&usart2 {
+	current-speed = <57600>;
+
+	dynamixel0: dynamixel0 {
+		compatible = "dynamixel-rs485";
+		/* 编号 0 是 ID 1，编号 1 是 ID 2，编号 2 是 ID 5 */
+		servo-ids = <1 2 5>;
+	};
+};
+```
+
+- 程序中用**编号**区分舵机，编号是列表中的位置，从 0 开始。
+- **舵机出厂 ID 都是 1**，要先逐个接到电脑上，用 DYNAMIXEL Wizard 改成不同的 ID，再一起接到总线上。
+- 所有舵机的波特率必须相同，并且等于 UART 的 `current-speed`。舵机较多时建议都改成 1 Mbit/s：57600 下读 8 个舵机的状态约 66 ms，1 Mbit/s 下约 15 ms（仿真结果）。
+- 没有接的舵机从 `servo-ids` 中删掉。
+- 舵机用菊花链连接。终端电阻只在总线两端接入。
+
 ## 舵机默认参数
 
 - `ID = 1`

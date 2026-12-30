@@ -10,12 +10,18 @@
 #include <stdint.h>
 
 #define AMPHIX_DYNAMIXEL_HEADER_SIZE     4U
-#define AMPHIX_DYNAMIXEL_MAX_PARAMS      32U
-#define AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE 64U
+/* The longest is a sync write of 4 bytes to 8 servos: 4 + 8 x 5 bytes */
+#define AMPHIX_DYNAMIXEL_MAX_PARAMS      44U
+#define AMPHIX_DYNAMIXEL_MAX_PACKET_SIZE 72U
 
-#define AMPHIX_DYNAMIXEL_INST_PING  0x01U
-#define AMPHIX_DYNAMIXEL_INST_READ  0x02U
-#define AMPHIX_DYNAMIXEL_INST_WRITE 0x03U
+/* Addresses all servos, only for instructions that name the servos in the parameters */
+#define AMPHIX_DYNAMIXEL_BROADCAST_ID 0xFEU
+
+#define AMPHIX_DYNAMIXEL_INST_PING       0x01U
+#define AMPHIX_DYNAMIXEL_INST_READ       0x02U
+#define AMPHIX_DYNAMIXEL_INST_WRITE      0x03U
+#define AMPHIX_DYNAMIXEL_INST_SYNC_READ  0x82U
+#define AMPHIX_DYNAMIXEL_INST_SYNC_WRITE 0x83U
 
 #define AMPHIX_DYNAMIXEL_STATUS_INST 0x55U
 

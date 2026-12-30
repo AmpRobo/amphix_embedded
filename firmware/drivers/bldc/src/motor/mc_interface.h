@@ -38,6 +38,7 @@ bool mc_interface_enable(void);
 void mc_interface_disable(void);
 bool mc_interface_is_enabled(void);
 bool mc_interface_measure_begin(void);
+bool mc_interface_is_measuring(void);
 void mc_interface_measure_end(void);
 void mc_interface_lock(void);
 void mc_interface_unlock(void);
@@ -101,7 +102,6 @@ float mc_interface_get_distance_abs(void);
 void mc_interface_override_wheel_speed(bool ovr, float speed);
 
 setup_values mc_interface_get_setup_values(void);
-volatile gnss_data *mc_interface_gnss(void);
 
 // odometer
 uint64_t mc_interface_get_odometer(void);

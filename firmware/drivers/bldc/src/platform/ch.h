@@ -119,23 +119,10 @@ static inline void chMtxUnlock(mutex_t *mtx)
 /* Events */
 #define ALL_EVENTS ((eventmask_t)-1)
 
-typedef struct {
-	thread_t *tp;
-	eventmask_t mask;
-} event_source_t;
-
-typedef struct {
-	event_source_t *source;
-} event_listener_t;
-
 void chEvtSignal(thread_t *tp, eventmask_t mask);
 #define chEvtSignalI(tp, mask) chEvtSignal(tp, mask)
 eventmask_t chEvtWaitAny(eventmask_t mask);
 eventmask_t chEvtWaitAnyTimeout(eventmask_t mask, systime_t timeout);
 eventmask_t chEvtGetAndClearEvents(eventmask_t mask);
-
-/* One listener per source is enough for the controller CAN driver. */
-void chEvtRegister(event_source_t *source, event_listener_t *el, int event);
-void chEvtUnregister(event_source_t *source, event_listener_t *el);
 
 #endif /* BLDC_PORT_CH_H_ */

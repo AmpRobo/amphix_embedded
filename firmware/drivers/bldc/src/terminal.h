@@ -27,6 +27,8 @@ int terminal_printf(const char* format, ...) __attribute__((format(printf, 1, 2)
 void terminal_process_string(char *str);
 void terminal_add_fault_data(fault_data *data);
 mc_fault_code terminal_get_first_fault(void);
+mc_fault_code terminal_get_last_fault(void);
+uint16_t terminal_get_fault_count(void);
 void terminal_register_command_callback(
 		const char* command,
 		const char *help,

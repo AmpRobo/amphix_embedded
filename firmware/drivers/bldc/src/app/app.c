@@ -6,7 +6,6 @@
 
 #include "app.h"
 #include "ch.h"
-#include "comm_can.h"
 #include "crc.h"
 #include "hw.h"
 #include "pwm_servo.h"
@@ -14,7 +13,6 @@
 #include "shutdown.h"
 
 static app_configuration m_appconf;
-static bool m_configured;
 static volatile bool m_disabled_forever;
 static volatile bool m_disabled;
 static volatile systime_t m_disabled_until;
@@ -26,15 +24,7 @@ const app_configuration *app_get_configuration(void)
 
 void app_set_configuration(app_configuration *conf)
 {
-#if CAN_ENABLE
-	/* The first time always, 125 kbit/s has the value of the cleared struct */
-	if (!m_configured || (conf->can_baud_rate != m_appconf.can_baud_rate)) {
-		comm_can_set_baud(conf->can_baud_rate, 0);
-	}
-#endif
-
 	m_appconf = *conf;
-	m_configured = true;
 }
 
 /* time_ms: 0 enables the output now, -1 disables it until it is enabled again */

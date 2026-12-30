@@ -70,7 +70,7 @@ properties:
     required: true
     description: |
       Motor current limit. It is the default, and a configuration that is stored
-      or received over CAN cannot exceed it. The overcurrent fault trips at 1.5
+      or changed at runtime cannot exceed it. The overcurrent fault trips at 1.5
       times this value.
 
   min-voltage-millivolts:

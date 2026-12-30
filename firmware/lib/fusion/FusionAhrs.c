@@ -107,7 +107,7 @@ void fusion_ahrs_update(fusion_ahrs_t *const ahrs, const FusionVector gyroscope,
     ahrs->accelerometerIgnored = false;
     if (FusionVectorIsZero(accelerometer) == false)
     {
-        ahrs->halfAccelerometerFeedback = Feedback(halfGravity, FusionVectorNormalise(accelerometer));
+        ahrs->halfAccelerometerFeedback = Feedback(FusionVectorNormalise(accelerometer), halfGravity);
 
         if (ahrs->initialising ||
             (FusionVectorMagnitudeSquared(ahrs->halfAccelerometerFeedback) <= ahrs->settings.accelerationRejection))

@@ -36,6 +36,7 @@
 		zephyr,code-partition = &code_partition;
 		zephyr,dtcm = &dtcm;
 		zephyr,canbus = &fdcan1;
+		zephyr,settings-partition = &settings_partition;
 	};
 
 	leds: leds {
@@ -202,6 +203,13 @@ zephyr_udc0: &usbotg_fs {
 			label = "code";
 			reg = <0x00000000 DT_SIZE_K(1024)>;
 			read-only;
+		};
+
+		/* Settings of the other modules, such as the CAN ID. Also in bank 2. */
+		settings_partition: partition@180000 {
+			compatible = "zephyr,mapped-partition";
+			label = "settings";
+			reg = <0x00180000 DT_SIZE_K(256)>;
 		};
 
 		/* Motor and application configuration, last two sectors of bank 2 */

@@ -2,6 +2,7 @@
 
 menu "AmphiX libraries"
 
+rsource "can_protocol/Kconfig"
 rsource "comm/Kconfig"
 rsource "fusion/Kconfig"
 rsource "interface/Kconfig"
