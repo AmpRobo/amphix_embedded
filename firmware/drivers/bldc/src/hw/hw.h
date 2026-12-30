@@ -165,12 +165,6 @@
  */
 
 /*
- * #define HW_HAS_NO_CAN
- *
- * The hardware is missing CAN-bus.
- */
-
-/*
  * Define these to enable MPU9150 or MPU9250 support
  * on these pins.
  *
@@ -482,37 +476,12 @@
 #define ADC_VOLTS_INPUT_FACTOR	1.0
 #endif
 
-// CAN device and port (default CAN1)
-#ifndef HW_CANRX_PORT
-#define HW_CANRX_PORT			GPIOB
-#endif
-#ifndef HW_CANRX_PIN
-#define HW_CANRX_PIN			8
-#endif
-#ifndef HW_CANTX_PORT
-#define HW_CANTX_PORT			GPIOB
-#endif
-#ifndef HW_CANTX_PIN
-#define HW_CANTX_PIN			9
-#endif
-#ifndef HW_CAN_GPIO_AF
-#define HW_CAN_GPIO_AF			GPIO_AF_CAN1
-#endif
-#ifndef HW_CAN_DEV
-#define HW_CAN_DEV				CAND1
-#endif
-
 #ifndef HW_EARLY_INIT
 #define HW_EARLY_INIT()
 #endif
 
 #ifndef HW_VERY_EARLY_INIT
 #define HW_VERY_EARLY_INIT()
-#endif
-
-// Default ID
-#ifndef HW_DEFAULT_ID
-#define HW_DEFAULT_ID			(APPCONF_CONTROLLER_ID >= 0 ? APPCONF_CONTROLLER_ID : hw_id_from_uuid())
 #endif
 
 #ifndef HW_LIM_CURRENT
@@ -681,7 +650,5 @@ void hw_setup_adc_channels(void);
 void hw_start_i2c(void);
 void hw_stop_i2c(void);
 void hw_try_restore_i2c(void);
-uint8_t hw_id_from_uuid(void);
-uint8_t hw_id_from_pins(void);
 
 #endif /* HW_H_ */

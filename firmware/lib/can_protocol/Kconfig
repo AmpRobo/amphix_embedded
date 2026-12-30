@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+
+DT_CHOSEN_CANBUS := zephyr,canbus
+
+config AMPHIX_CAN_PROTOCOL
+	bool "CAN protocol of the screw controller"
+	default n
+	depends on CAN && SETTINGS
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_CANBUS))
+	select CRC
+	select HWINFO
+	help
+	  Control and status of all functions of the board over CAN, see
+	  lib/can_protocol/CAN_PROTOCOL.md. It contains a module for each of these
+	  drivers that is enabled: BLDC motor, ICM-45686, BMP581 with MMC5983MA,
+	  and Dynamixel servos.
+
+if AMPHIX_CAN_PROTOCOL
+
+config AMPHIX_CAN_PROTOCOL_STACK_SIZE
+	int "Stack size of the receive and report threads"
+	default 2048
+
+config AMPHIX_CAN_PROTOCOL_RX_PRIORITY
+	int "Priority of the receive thread"
+	default 6
+	help
+	  It executes the motor commands, so it is above the normal threads of the
+	  motor controller (AMPHIX_BLDC_THREAD_PRIORITY).
+
+config AMPHIX_CAN_PROTOCOL_REPORT_PRIORITY
+	int "Priority of the report thread"
+	default 8
+
+config AMPHIX_CAN_PROTOCOL_SERVO_PRIORITY
+	int "Priority of the servo thread"
+	default 9
+	depends on AMPHIX_DYNAMIXEL
+	help
+	  Below the motor control and sensor threads, because the servo driver
+	  polls the UART without sleeping while it sends a packet.
+
+module = AMPHIX_CAN_PROTOCOL
+module-str = can_protocol
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # AMPHIX_CAN_PROTOCOL

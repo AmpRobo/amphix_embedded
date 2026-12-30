@@ -21,17 +21,11 @@
 #define APPCONF_DEFAULT_H_
 
 // Default app configuration
-#ifndef APPCONF_CONTROLLER_ID
-#define APPCONF_CONTROLLER_ID				-1 // Controller id. -1 means it should be calculated from UUID.
-#endif
 #ifndef APPCONF_TIMEOUT_MSEC
 #define APPCONF_TIMEOUT_MSEC				1000
 #endif
 #ifndef APPCONF_TIMEOUT_BRAKE_CURRENT
 #define APPCONF_TIMEOUT_BRAKE_CURRENT		0.0
-#endif
-#ifndef APPCONF_CAN_MODE
-#define APPCONF_CAN_MODE					CAN_MODE_BLDC
 #endif
 #ifndef APPCONF_SERVO_OUT_ENABLE
 #define APPCONF_SERVO_OUT_ENABLE			false
@@ -39,29 +33,11 @@
 #ifndef APPCONF_KILL_SW_MODE
 #define APPCONF_KILL_SW_MODE				KILL_SW_MODE_DISABLED
 #endif
-#ifndef APPCONF_CAN_BAUD_RATE
-#define APPCONF_CAN_BAUD_RATE				CAN_BAUD_500K
-#endif
-#ifndef APPCONF_PAIRING_DONE
-#define APPCONF_PAIRING_DONE				false
-#endif
 #ifndef APPCONF_PERMANENT_UART_ENABLED
 #define APPCONF_PERMANENT_UART_ENABLED		true
 #endif
 #ifndef APPCONF_SHUTDOWN_MODE
 #define APPCONF_SHUTDOWN_MODE				SHUTDOWN_MODE_OFF_AFTER_30M
-#endif
-#ifndef APPCONF_CAN_STATUS_RATE_1
-#define APPCONF_CAN_STATUS_RATE_1			50
-#endif
-#ifndef APPCONF_CAN_STATUS_RATE_2
-#define APPCONF_CAN_STATUS_RATE_2			5
-#endif
-#ifndef APPCONF_CAN_STATUS_MSGS_R1
-#define APPCONF_CAN_STATUS_MSGS_R1			0
-#endif
-#ifndef APPCONF_CAN_STATUS_MSGS_R2
-#define APPCONF_CAN_STATUS_MSGS_R2			0
 #endif
 
 // The default app is UART in case the UART port is used for

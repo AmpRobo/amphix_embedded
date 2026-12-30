@@ -132,14 +132,6 @@
 #define IS_DRV_FAULT()        hw_drv_fault()
 #define HW_RESET_DRV_FAULTS() hw_reset_drv_faults()
 
-/* FDCAN pins are set up from devicetree */
-#define HW_CANRX_PORT  0
-#define HW_CANRX_PIN   0
-#define HW_CANTX_PORT  0
-#define HW_CANTX_PIN   0
-#define HW_CAN_GPIO_AF 0
-#define HW_CAN_DEV     CAND1
-
 /*
  * Largest current the amplifiers can measure. Their output is VREF / 2 at 0 A
  * and linear from 0.25 V to VREF - 0.25 V.
@@ -182,7 +174,6 @@
 #define APPCONF_IMU_TYPE   IMU_TYPE_OFF
 
 /* Functions */
-uint8_t hw_id_from_uuid(void);
 void hw_gate_enable(void);
 void hw_gate_disable(void);
 bool hw_drv_fault(void);

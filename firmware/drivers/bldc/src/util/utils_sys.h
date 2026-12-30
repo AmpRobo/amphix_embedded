@@ -38,7 +38,6 @@ static inline int utils_read_hall(bool is_second_motor, int samples) {
 
 int utils_read_hall_hw(bool is_second_motor, int samples);
 
-const char* utils_hw_type_to_string(HW_TYPE hw);
 int utils_check_min_stack_left(thread_t *th);
 int utils_stack_left_now(void);
 bool utils_is_func_valid(void *addr);

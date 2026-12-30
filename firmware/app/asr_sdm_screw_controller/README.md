@@ -45,10 +45,17 @@ USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `
 
 ## 应用功能
 
-`src/main.c` 启动 [BLDC 电机控制模块](../../drivers/bldc/README.md)，并在控制台打印故障变化。电机可以用两种方式控制：
+### CAN
 
-- CAN：FDCAN1，500 kbit/s，报文格式见 [CAN 协议](../../drivers/bldc/CAN_PROTOCOL.md)
-- 代码：调用 `amphix/bldc.h` 中的函数
+所有功能（电机、舵机、IMU、气压计和磁力计）都通过独立的 [can_protocol 模块](../../lib/can_protocol/README.md)控制和读取（FDCAN1，默认 500 kbit/s），报文格式见 [CAN_PROTOCOL.md](../../lib/can_protocol/CAN_PROTOCOL.md)。
+
+CAN 在电机控制模块之前启动，所以读取传感器和控制舵机不用等电机控制模块启动（最长约 15 s），它启动失败时也不受影响。
+
+ID 和波特率用控制台命令 `canbus` 查看和修改，保存在 Flash 的 `settings_partition` 分区。
+
+### 电机
+
+`src/main.c` 启动 [BLDC 电机控制模块](../../drivers/bldc/README.md)，并在控制台打印故障变化。电机可以用 CAN 控制，也可以在代码中调用 `amphix/bldc.h` 中的函数。
 
 参数辨识、状态查看等调试操作在 USB 控制台的 shell 中进行，输入 `bldc help` 查看命令。
 
@@ -99,42 +106,55 @@ if (amphix_mmc5983ma_get_latest(&mag) == 0) {
 
 ### Dynamixel 舵机
 
-[dynamixel 驱动](../../drivers/dynamixel) 通过 J7 上的 RS-485 控制一个 XM430 舵机（协议 2.0，ID 1，57600），接线见 [驱动 README](../../drivers/dynamixel/README.md)。**尚未在实物上验证**。
+[dynamixel 驱动](../../drivers/dynamixel) 通过 J7 上的 RS-485 控制最多 8 个 XM430 舵机（协议 2.0，默认 ID 1–8，57600），接线和舵机的设置见 [驱动 README](../../drivers/dynamixel/README.md)。程序、控制台和 CAN 都用编号 0–7 区分舵机，编号是 `servo-ids` 列表中的位置，默认编号 0 是 ID 1。**尚未在实物上验证**。
 
-启动时由一个后台线程完成 PING，把 Status Return Level 设为 2、工作模式设为位置控制（3），再读取位置限位和当前位置。这个过程不会打开扭矩，舵机不会转动。
+启动时由一个后台线程依次对每个舵机完成 PING，把 Status Return Level 设为 2、工作模式设为位置控制（3），再读取位置限位和当前位置。这个过程不会打开扭矩，舵机不会转动。
 
 上板调试时在 USB 控制台的 shell 里操作：
 
 | 命令 | 作用 |
 | --- | --- |
-| `dxl ping` | 显示型号和固件版本，用来检查接线、ID 和波特率 |
-| `dxl init` | 重新初始化，舵机比主控板晚上电时使用 |
-| `dxl torque on` | 先把目标位置设为当前位置，再打开扭矩，避免舵机转到以前的目标位置 |
-| `dxl torque off` | 关闭扭矩，未初始化时也可以用 |
-| `dxl position` | 显示当前位置 |
-| `dxl position <0..4095>` | 转到目标位置，4096 为一圈；要先打开扭矩，超出舵机位置限位的目标会被拒绝 |
+| `dxl status` | 显示所有舵机的 ID、位置、扭矩和错误，没有应答的也会列出 |
+| `dxl ping <编号>` | 显示型号和固件版本，用来检查接线、ID 和波特率 |
+| `dxl init [编号]` | 重新初始化一个或所有舵机，舵机比主控板晚上电时使用 |
+| `dxl torque <编号> on` | 先把目标位置设为当前位置，再打开扭矩，避免舵机转到以前的目标位置 |
+| `dxl torque <编号> off` | 关闭扭矩，未初始化时也可以用 |
+| `dxl position <编号>` | 显示当前位置 |
+| `dxl position <编号> <0..4095>` | 转到目标位置，4096 为一圈；要先打开扭矩，超出舵机位置限位的目标会被拒绝 |
 
-`dxl torque on` 在当前位置超出限位时会拒绝打开扭矩，需要先用手把输出轴转到限位以内。
+`dxl torque <编号> on` 在当前位置超出限位时会拒绝打开扭矩，需要先用手把输出轴转到限位以内。
 
-程序里用下面的函数控制，目前没有接入 CAN：
+CAN 命令 `50`、`51`、`52`（十六进制）分别对应 `dxl torque`、`dxl position <编号> <位置>` 和 `dxl init`。区别是扭矩已经打开时，重复发送命令 `50` 没有影响，而 `dxl torque <编号> on` 会让舵机停在当前位置。
+
+程序里用下面的函数控制：
 
 ```c
 #include <amphix/dynamixel.h>
 
-int32_t position;
+/* 数组的下标是舵机编号，掩码的第 n 位对应舵机 n */
+struct amphix_dynamixel_state states[AMPHIX_DYNAMIXEL_MAX_SERVOS];
+int32_t goals[AMPHIX_DYNAMIXEL_MAX_SERVOS] = {2048, 1024};
+int results[AMPHIX_DYNAMIXEL_MAX_SERVOS];
 
-if (amphix_dynamixel_app_is_ready()) {
-	amphix_dynamixel_app_handle_torque(0, true);
-	/* 超出舵机位置限位的目标会被忽略 */
-	amphix_dynamixel_app_handle_goal_position(0, 2048);
-	amphix_dynamixel_app_handle_position_read(0, &position);
+/* 打开舵机 0 的扭矩并保持当前位置，舵机没有初始化时返回 -EAGAIN */
+if (amphix_dynamixel_app_hold(0) == 0) {
+	/* 超出舵机位置限位时返回 -ERANGE */
+	amphix_dynamixel_app_move(0, 2048);
 }
+/* 舵机 0 和 1 同时开始转动 */
+amphix_dynamixel_app_move_together(BIT(0) | BIT(1), goals, results);
+
+amphix_dynamixel_get_states(BIT(0) | BIT(1), states, results);
+if (results[1] == 0) {
+	/* states[1].position, states[1].torque, states[1].hardware_error */
+}
+/* 同时关闭 */
+amphix_dynamixel_torque_off(BIT(0) | BIT(1), results);
 ```
 
-- 第一个参数是关节序号，不是舵机 ID，目前只有 0 有效。
-- 初始化只做一次。舵机没接或没上电时只打印警告，不影响电机控制；舵机上电后要执行 `dxl init`，或再次调用 `amphix_dynamixel_app_init()`。
-- `amphix_dynamixel_app_handle_torque()` 只切换扭矩，不会像 `dxl torque on` 那样先把目标位置设为当前位置。
-- 这些函数会忙等舵机应答，一次读写在 57600 下约 5 ms，舵机无应答时要等 20 ms 以上，不要在中断或高优先级线程里调用。
+- 初始化只做一次。舵机没接或没上电时只打印警告，不影响其他舵机和电机控制；舵机上电后要执行 `dxl init`，或再次调用 `amphix_dynamixel_app_init()`。
+- `amphix_dynamixel_app_handle_*()` 是给 `asr_sdm_screw_unit` 的串口协议用的，其中 `amphix_dynamixel_app_handle_torque()` 不会先把目标位置设为当前位置。
+- 这些函数会等待舵机应答，一次读写在 57600 下约 5 ms，每个无应答的舵机要等 20 ms 以上，不要在中断或高优先级线程里调用。
 - 舵机 ID 和波特率在 `boards/asr_sdm_screw_controller.overlay` 的 `&usart2` 节点里设置，要和舵机里的设置一致。
 
 ### 驱动电机之前
@@ -206,6 +226,7 @@ picocom /dev/ttyACM0
 - 在真实硬件上验证电机控制和功率级参数
 - 在真实硬件上验证两颗 IMU，确认各自的安装方向
 - 在真实硬件上验证气压计和磁力计，确认磁力计的安装方向
-- 在真实硬件上验证 RS-485 和 Dynamixel 舵机，并确定正式使用时的控制接口（例如 CAN）
+- 在真实硬件上验证 RS-485 和 Dynamixel 舵机
+- 在真实 CAN 总线上验证整机 CAN 协议
 - 补充其余外设（Flash 等）的引脚配置
 - 根据需要启用 `firmware/drivers/`、`firmware/lib/` 下的复用模块

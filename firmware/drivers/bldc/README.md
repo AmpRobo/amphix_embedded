@@ -17,7 +17,6 @@ STM32H743 上的无刷电机 FOC 控制模块，基于 Zephyr，目前由 `firmw
 
 ```text
 bldc/
-├── CAN_PROTOCOL.md      # CAN 协议
 ├── CMakeLists.txt  Kconfig
 ├── ram4.ld  text2.ld    # 链接脚本片段
 └── src/
@@ -28,9 +27,8 @@ bldc/
     ├── timeout.c        # 指令超时和 IWDG1 看门狗（40 ms）
     ├── motor/           # FOC、观测器、电流/速度/位置环、虚拟电机
     ├── hw/              # PWM、ADC 采样、门驱动、硬件上限和默认值（hw_asr_h7.*）
-    ├── comm/            # CAN 协议、BMS
     ├── config/          # 默认参数、参数存储（ZMS）、参数辨识
-    ├── platform/        # 线程、事件、CAN 到 Zephyr 的适配层
+    ├── platform/        # 线程、事件到 Zephyr 的适配层
     └── app/ driver/ util/
 ```
 
@@ -38,7 +36,7 @@ bldc/
 
 ## 功能
 
-支持：FOC 控制、无感观测器、HFI、电机参数辨识、电流/速度/位置环、各项保护、CAN 控制、shell 命令、参数存储、虚拟电机。
+支持：FOC 控制、无感观测器、HFI、电机参数辨识、电流/速度/位置环、各项保护、shell 命令、参数存储、虚拟电机。
 
 不支持：六步换相和直流电机、编码器和霍尔传感器、PPM / ADC / 手柄 / PAS / UART 输入、在线升级固件（用 SWD 烧录）。
 
@@ -64,9 +62,9 @@ ADC 通道写在 `src/hw/hw_asr_h7.c` 里，改引脚时要同时改这个文件
 
 写在 `bldc-motor` 节点中，说明见 `firmware/dts/bindings/motor/bldc-motor.yaml`。**采样电阻、放大倍数、分压电阻或极性填错，会使所有电流和电压保护失准。**
 
-`max-current-milliamps` 是电机电流上限，目前为 2 A。它既是默认值，也是 CAN 和 Flash 中的参数不能超过的硬上限；瞬时电流超过它的 1.5 倍（3 A）时报过流故障。
+`max-current-milliamps` 是电机电流上限，目前为 2 A。它既是默认值，也是在线修改和 Flash 中的参数不能超过的硬上限；瞬时电流超过它的 1.5 倍（3 A）时报过流故障。
 
-`CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE` 默认关闭：EN_GATE 保持低电平，电机不会被驱动，`bldc enable` 也会被拒绝，但 shell、CAN、ADC 采样都可用。此时放大器没有输出，可能报电流零偏或驱动器故障，属于正常现象。
+`CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE` 默认关闭：EN_GATE 保持低电平，电机不会被驱动，`bldc enable` 也会被拒绝，但 shell、ADC 采样都可用。此时放大器没有输出，可能报电流零偏或驱动器故障，属于正常现象。
 
 ## 使用
 
@@ -96,15 +94,14 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 | `bldc hw_status` | 固件版本、电流零偏、量程、死区 |
 | `bldc foc_detect_apply_all <W>` | 辨识电机参数并保存。参数是允许的电机发热功率，**电机会转动** |
 | `bldc foc_openloop <A> <erpm>` | 开环转动，1 s 后因指令超时停止 |
-| `bldc can_id [id]` | 查看或设置 CAN ID（0–254） |
-| `bldc can_status [数值]` | 查看或设置周期发送的状态报文，默认 0（不发送）。一般不需要，用 CAN 命令 71 查询即可 |
 | `bldc motor_conf_reset` | 电机参数恢复默认值 |
 
 `bldc enable` / `bldc disable` 的行为：
 
-- **上电或复位后是禁用状态**，要先启用才能驱动电机：执行 `bldc enable`、发送 CAN 命令 69，或在应用代码里调用 `bldc_enable()`。三种方式控制的是同一个状态，禁用也一样。
-- 禁用时，CAN 指令和参数辨识不起作用，`bldc_set_*()` 返回 `-EPERM`，会驱动电机的 shell 命令会提示先启用。读取状态、修改 CAN ID 等不受影响。
-- 如果 CAN 上一直有驱动指令，执行 `bldc enable` 后电机会马上按指令转动。
+- **上电或复位后是禁用状态**，要先启用才能驱动电机：执行 `bldc enable`，或调用 `bldc_enable()`（CAN 协议模块的启用命令也是调用它）。控制的是同一个状态，禁用也一样。
+- 禁用时，`bldc_set_*()` 返回 `-EPERM`，会驱动电机的 shell 命令会提示先启用。读取状态、修改参数不受影响。
+- 启用后，在发生故障后的 500 ms 内和保存参数期间，`bldc_set_*()` 返回 `-EBUSY`，命令不执行。
+- 如果 CAN 上一直有驱动命令，执行 `bldc enable` 后电机会马上按指令转动。
 - `bldc disable` 会中止正在运行的命令和抱死。电机是自由滑行停下的，不会刹车。
 - 禁用只关断 PWM 输出，EN_GATE 保持不变，**不能代替断电或急停**。
 
@@ -112,7 +109,7 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 
 - 向电机通一个方向固定的电流，把转子吸在最近的磁极位置。启动时转子可能转动，最多半个电周期。
 - 电机在转时先刹车，刹车电流是电流上限的一半（1 A），3 s 内停不下来就放弃并释放电机。
-- 抱死期间忽略 CAN 和应用代码的驱动指令（`bldc_set_*()` 返回 `-EBUSY`），只有禁用命令仍然有效，也不受 1 s 指令超时限制，拔掉 USB 后仍然保持。
+- 抱死期间忽略驱动指令（`bldc_set_*()` 返回 `-EBUSY`），只有禁用命令仍然有效，也不受 1 s 指令超时限制，拔掉 USB 后仍然保持。
 - 发生故障、保存参数或执行参数辨识时会释放电机，之后不会自动重新抱死，日志里有提示。`bldc_release()` 也会释放。
 - 电流范围是 0.1 A 到电机电流上限（2 A）。抱死期间再次执行 `bldc hold <A>` 可以改变电流。
 - 0.2 A 只相当于约 10 个 ADC 计数，实际电流会有明显误差，保持力矩也很小。
@@ -121,18 +118,15 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 
 中止参数辨识时，命令可能要几秒才结束，这期间电机输出一直关闭。
 
-没有命令在运行时，`bldc stop` 只屏蔽新指令 1 s，之后 CAN 或应用代码仍可驱动电机。要一直停止，请用 `bldc disable`。
+没有命令在运行时，`bldc stop` 只屏蔽新指令 1 s，之后仍可用 CAN 或代码驱动电机。要一直停止，请用 `bldc disable`。
 
-PID、限温等其他参数不能在线修改，要改 `src/hw/hw_asr_h7.h` 中的默认值（可用的名称见 `src/motor/mcconf_default.h` 和 `src/app/appconf_default.h`）。Flash 中已有参数时，默认值要执行 `bldc motor_conf_reset` 后才生效。
+电流限制、开环转速和低压限流可以用 `amphix/bldc.h` 中的函数在线修改，并用 `bldc_store_config()` 保存。PID、限温等其他参数不能在线修改，要改 `src/hw/hw_asr_h7.h` 中的默认值（可用的名称见 `src/motor/mcconf_default.h` 和 `src/app/appconf_default.h`）。Flash 中已有参数时，默认值要执行 `bldc motor_conf_reset` 后才生效。
 
-### CAN 协议
+### CAN
 
-完整协议见 [CAN_PROTOCOL.md](CAN_PROTOCOL.md)，包括所有命令、数据格式、示例报文和主机端 C 代码。要点：
+本模块不处理 CAN。电机的 CAN 命令由 [can_protocol 模块](../../lib/can_protocol/README.md)接收，它调用 `amphix/bldc.h` 中的函数，报文格式见 [CAN_PROTOCOL.md](../../lib/can_protocol/CAN_PROTOCOL.md)。
 
-- 默认 500 kbit/s，29 位扩展帧，帧 ID = 命令号 × 256 + 控制器 ID，数据高字节在前。
-- 上电后是禁用状态，先发命令 69 启用，驱动命令才有效；命令 70 禁用。
-- 驱动命令要周期性发送，1 s 没有新命令就释放电机。
-- 状态报文采用请求应答式：发命令 71 查询，控制器才回应。
+VESC 固件原有的 CAN 功能（VESC 命令号、BMS、IO 板、GNSS、多控制器汇总和辨识）已经删除。
 
 ## 上电调试步骤
 

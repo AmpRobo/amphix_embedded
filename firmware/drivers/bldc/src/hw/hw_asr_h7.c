@@ -432,21 +432,3 @@ void hw_reset_drv_faults(void)
 	/* If nFAULT is still low, the FOC code tries again later */
 	bldc_hw_outputs_enable();
 }
-
-uint8_t hw_id_from_uuid(void)
-{
-	/* 10 and 11 are used by common BMSs, 1 to 4 by other devices */
-	static const uint8_t reserved[] = {1, 2, 3, 4, 10, 11};
-	uint8_t id = utils_crc32c(STM32_UUID_8, 12) & 0x7F;
-
-	for (size_t i = 0; i < ARRAY_SIZE(reserved);) {
-		if (id == reserved[i]) {
-			id = (id + 1U) & 0x7FU;
-			i = 0;
-		} else {
-			i++;
-		}
-	}
-
-	return id;
-}

@@ -78,18 +78,6 @@
 #endif
 
 /*
- * Enable CAN-bus
- */
-#ifndef CAN_ENABLE
-#define CAN_ENABLE					1
-#endif
-
-#ifdef HW_HAS_NO_CAN
-#undef CAN_ENABLE
-#define CAN_ENABLE 					0
-#endif
-
-/*
  * Servo output driver
  */
 #define SERVO_OUT_PULSE_MIN_US		1000	// Minimum pulse length in microseconds
@@ -204,7 +192,6 @@ void conf_general_read_app_configuration(app_configuration *conf);
 bool conf_general_store_app_configuration(app_configuration *conf);
 void conf_general_read_mc_configuration(mc_configuration *conf, bool is_motor_2);
 bool conf_general_store_mc_configuration(mc_configuration *conf, bool is_motor_2);
-void conf_general_set_battery_cut(float start, float end, bool store);
 void conf_general_apply_hw_limits(mc_configuration *mcconf);
 uint8_t conf_general_calculate_deadtime(float deadtime_ns, float core_clock_freq);
 int conf_general_measure_flux_linkage_openloop(float current, float duty,
@@ -216,9 +203,6 @@ int conf_general_autodetect_apply_sensors_foc(float current,
 void conf_general_calc_apply_foc_cc_kp_ki_gain(mc_configuration *mcconf, float tc);
 int conf_general_detect_apply_all_foc(float max_power_loss,
 									  bool store_mcconf_on_success);
-int conf_general_detect_apply_all_foc_can(bool detect_can, float max_power_loss,
-										  float min_current_in, float max_current_in,
-										  float openloop_rpm, float sl_erpm);
 
 
 #endif /* CONF_GENERAL_H_ */

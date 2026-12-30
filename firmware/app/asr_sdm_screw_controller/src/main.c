@@ -6,6 +6,10 @@
  * Starts the barometer and magnetometer threads (firmware/drivers/bmp581 and
  * mmc5983ma) and the BLDC motor controller (firmware/drivers/bldc), and logs the
  * motor state.
+ *
+ * All functions of the board are controlled with one CAN protocol, see
+ * firmware/lib/can_protocol. It calls the drivers, they do not know about it.
+ *
  * The motor is commanded over CAN or with the functions in amphix/bldc.h, after motor
  * control was enabled over CAN, with the shell command "bldc enable" on the USB
  * console or with bldc_enable(). It is disabled after a reset.
@@ -14,9 +18,10 @@
  * writes the samples and the attitude of each to unit_status. Motor control does not
  * depend on them.
  *
- * The Dynamixel servo on RS-485 (firmware/drivers/dynamixel) is set up by its own
- * thread, which does not switch on the torque. It is commanded with the functions in
- * amphix/dynamixel.h, or for tests with the shell command "dxl" on the USB console.
+ * The Dynamixel servos on RS-485 (firmware/drivers/dynamixel) are set up by their own
+ * thread, which does not switch on the torque. They are commanded over CAN, with the
+ * functions in amphix/dynamixel.h, or for tests with the shell command "dxl" on the USB
+ * console.
  *
  * System LEDs, driven by the BLDC module:
  *   led0 (PE0): dim when idle, bright while the motor is driven
@@ -28,6 +33,7 @@
 
 #include <amphix/bldc.h>
 #include <amphix/bmp581_thread.h>
+#include <amphix/can_protocol.h>
 #include <amphix/dynamixel_thread.h>
 #include <amphix/icm45686_thread.h>
 #include <amphix/mmc5983ma_thread.h>
@@ -103,7 +109,16 @@ static void start_dynamixel(void)
 		ret = amphix_dynamixel_thread_start();
 	}
 	if (ret < 0) {
-		LOG_WRN("Dynamixel thread did not start: %d (continuing without servo)", ret);
+		LOG_WRN("Dynamixel thread did not start: %d (continuing without servos)", ret);
+	}
+}
+
+static void start_can_protocol(void)
+{
+	const int ret = amphix_can_protocol_init();
+
+	if (ret < 0) {
+		LOG_ERR("CAN protocol did not start: %d (continuing without CAN)", ret);
 	}
 }
 
@@ -128,6 +143,8 @@ int main(void)
 	start_baro();
 	start_mag();
 	start_dynamixel();
+	/* The sensors and the servos can be used while the motor controller starts */
+	start_can_protocol();
 
 	ret = bldc_init();
 	if (ret < 0) {

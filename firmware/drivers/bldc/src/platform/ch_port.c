@@ -210,23 +210,6 @@ eventmask_t chEvtGetAndClearEvents(eventmask_t mask)
 	return chEvtWaitAnyTimeout(mask, TIME_IMMEDIATE);
 }
 
-void chEvtRegister(event_source_t *source, event_listener_t *el, int event)
-{
-	chSysLock();
-	el->source = source;
-	source->mask = BIT(event);
-	source->tp = chThdGetSelfX();
-	chSysUnlock();
-}
-
-void chEvtUnregister(event_source_t *source, event_listener_t *el)
-{
-	chSysLock();
-	source->tp = NULL;
-	el->source = NULL;
-	chSysUnlock();
-}
-
 void bldc_port_print_threads(int (*print)(const char *format, ...))
 {
 	print("stack free / size  prio  name");
@@ -274,20 +257,6 @@ int utils_read_hall_hw(bool is_second_motor, int samples)
 	ARG_UNUSED(samples);
 
 	return READ_HALL1() | (READ_HALL2() << 1) | (READ_HALL3() << 2);
-}
-
-const char *utils_hw_type_to_string(HW_TYPE hw)
-{
-	switch (hw) {
-	case HW_TYPE_BLDC:
-		return "HW_TYPE_BLDC";
-	case HW_TYPE_BMS:
-		return "HW_TYPE_BMS";
-	case HW_TYPE_CUSTOM_MODULE:
-		return "HW_TYPE_CUSTOM_MODULE";
-	default:
-		return "FAULT_HARDWARE";
-	}
 }
 
 int utils_check_min_stack_left(thread_t *th)

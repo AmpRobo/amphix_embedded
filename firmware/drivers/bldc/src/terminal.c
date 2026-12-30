@@ -26,7 +26,6 @@
 #include "mcpwm_foc.h"
 #include "mc_interface.h"
 #include "hw.h"
-#include "comm_can.h"
 #include "utils_math.h"
 #include "utils_sys.h"
 #include "timeout.h"
@@ -65,6 +64,8 @@ typedef struct _terminal_callback_struct {
 // Private variables
 static volatile fault_data fault_vec[FAULT_VEC_LEN];
 static volatile int fault_vec_write = 0;
+static volatile mc_fault_code fault_last = FAULT_CODE_NONE;
+static volatile uint16_t fault_count = 0;
 static terminal_callback_struct callbacks[CALLBACK_LEN];
 static int callback_write = 0;
 
@@ -133,22 +134,6 @@ static void crash_diag(void) {
 	}
 }
 
-static void store_can_settings(int id, int status_mask) {
-	app_configuration *appconf = mempools_alloc_appconf();
-	*appconf = *app_get_configuration();
-	appconf->controller_id = id;
-	appconf->can_status_msgs_r1 = status_mask;
-
-	if (conf_general_store_app_configuration(appconf)) {
-		app_set_configuration(appconf);
-		terminal_printf("Stored. CAN ID: %d, status messages: %d", id, status_mask);
-	} else {
-		terminal_printf("Could not store the CAN settings");
-	}
-
-	mempools_free_appconf(appconf);
-}
-
 static void print_disabled(void) {
 	terminal_printf("Motor control is disabled, use \"bldc enable\" first");
 }
@@ -211,7 +196,7 @@ static bool drives_motor(const char *command) {
 		"foc_encoder_detect", "measure_res", "measure_ind", "measure_res_ind",
 		"measure_linkage_foc", "measure_linkage_openloop", "foc_openloop",
 		"foc_openloop_duty", "foc_sensors_detect_apply", "rotor_lock_openloop",
-		"foc_detect_apply_all", "foc_detect_apply_all_can", "hall_analyze",
+		"foc_detect_apply_all", "hall_analyze",
 		"foc_dc_cal"
 	};
 
@@ -279,24 +264,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		terminal_printf("MOSFET temp : %.1f degC", (double)mc_interface_temp_fet_filtered());
 	} else if (strcmp(argv[0], "hold") == 0) {
 		hold_motor(argc, argv);
-	} else if (strcmp(argv[0], "can_id") == 0) {
-		int id = -1;
-		if (argc == 1) {
-			terminal_printf("CAN ID: %d", app_get_configuration()->controller_id);
-		} else if (sscanf(argv[1], "%d", &id) == 1 && id >= 0 && id <= 254) { // 255 addresses all controllers
-			store_can_settings(id, app_get_configuration()->can_status_msgs_r1);
-		} else {
-			terminal_printf("Invalid argument. The ID has to be 0 to 254.");
-		}
-	} else if (strcmp(argv[0], "can_status") == 0) {
-		int mask = -1;
-		if (argc == 1) {
-			terminal_printf("CAN status messages: %d", app_get_configuration()->can_status_msgs_r1);
-		} else if (sscanf(argv[1], "%d", &mask) == 1 && mask >= 0 && mask <= 63) {
-			store_can_settings(app_get_configuration()->controller_id, mask);
-		} else {
-			terminal_printf("Invalid argument. The mask has to be 0 to 63.");
-		}
 	} else if (strcmp(argv[0], "motor_conf_reset") == 0) {
 		mc_configuration *mcconf = mempools_alloc_mcconf();
 		memset(mcconf, 0, sizeof(*mcconf));
@@ -665,8 +632,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		terminal_printf("Odometer : %u m", (uint32_t)mc_interface_get_odometer());
 		terminal_printf("Runtime  : %u s", (uint32_t)g_backup.runtime);
 		terminal_printf("Enc Corr EN : %d", g_backup.enc_corr_en);
-		terminal_printf("Bkp CAN ID  : %d", g_backup.can_id);
-		terminal_printf("Bkp CAN Baud: %d", g_backup.can_baud);
 
 		float curr0_offset;
 		float curr1_offset;
@@ -933,81 +898,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		} else {
 			terminal_printf("This command requires one argument. [Max_power_loss]\n");
 		}
-	} else if (strcmp(argv[0], "foc_detect_apply_all_can") == 0) {
-		if (argc == 2) {
-			float max_power_loss = -1.0;
-			sscanf(argv[1], "%f", &max_power_loss);
-			terminal_printf("Running detection...");
-			if (max_power_loss > 0.0) {
-
-				int res = conf_general_detect_apply_all_foc_can(true, max_power_loss, 0.0, 0.0, 0.0, 0.0);
-
-				terminal_printf("Res: %d", res);
-
-				if (res >= 0) {
-					terminal_printf("Detection finished and applied. Results:");
-#ifdef HW_HAS_DUAL_MOTORS
-					terminal_printf("\nMOTOR 1\n");
-#endif
-					const volatile mc_configuration *mcconf = mc_interface_get_configuration();
-					terminal_printf("Motor Current       : %.1f A", (double)(mcconf->l_current_max));
-					terminal_printf("Motor R             : %.2f mOhm", (double)(mcconf->foc_motor_r * 1e3));
-					terminal_printf("Motor L             : %.2f microH", (double)(mcconf->foc_motor_l * 1e6));
-					terminal_printf("Motor Flux Linkage  : %.3f mWb", (double)(mcconf->foc_motor_flux_linkage * 1e3));
-					terminal_printf("Temp Comp           : %s", mcconf->foc_temp_comp ? "true" : "false");
-					if (mcconf->foc_temp_comp) {
-						terminal_printf("Temp Comp Base Temp : %.1f degC", (double)mcconf->foc_temp_comp_base_temp);
-					}
-
-					if (mcconf->foc_sensor_mode == FOC_SENSOR_MODE_SENSORLESS) {
-						terminal_printf("No sensors found, using sensorless mode.\n");
-					} else if (mcconf->foc_sensor_mode == FOC_SENSOR_MODE_HALL) {
-						terminal_printf("Found hall sensors, using them.\n");
-					} else if (mcconf->foc_sensor_mode == FOC_SENSOR_MODE_ENCODER) {
-						terminal_printf("Found AS5047 encoder, using it.\n");
-					} else {
-						terminal_printf("Detection error: %d\n", res);
-					}
-#ifdef HW_HAS_DUAL_MOTORS
-					mc_interface_select_motor_thread(2);
-					mcconf = mc_interface_get_configuration();
-					terminal_printf("\nMOTOR 2\n");
-					terminal_printf("Motor Current       : %.1f A", (double)(mcconf->l_current_max));
-					terminal_printf("Motor R             : %.2f mOhm", (double)(mcconf->foc_motor_r * 1e3));
-					terminal_printf("Motor L             : %.2f microH", (double)(mcconf->foc_motor_l * 1e6));
-					terminal_printf("Motor Flux Linkage  : %.3f mWb", (double)(mcconf->foc_motor_flux_linkage * 1e3));
-					terminal_printf("Temp Comp           : %s", mcconf->foc_temp_comp ? "true" : "false");
-					if (mcconf->foc_sensor_mode == FOC_SENSOR_MODE_SENSORLESS) {
-						terminal_printf("No sensors found, using sensorless mode.\n");
-					} else if (mcconf->foc_sensor_mode == FOC_SENSOR_MODE_HALL) {
-						terminal_printf("Found hall sensors, using them.\n");
-					} else if (mcconf->foc_sensor_mode == FOC_SENSOR_MODE_ENCODER) {
-						terminal_printf("Found AS5047 encoder, using it.\n");
-					} else {
-						terminal_printf("Detection error: %d\n", res);
-					}
-					terminal_printf("\nNote that this is only printing values of motors 1");
-					terminal_printf("and 2 of the currently connected unit, other motors");
-					terminal_printf("may have been detected, but won't be printed here");
-#endif
-				} else {
-					if (res == -10) {
-						terminal_printf("Could not measure flux linkage.");
-					} else if (res == -11) {
-						terminal_printf("Persistent fault occurred during detection.");
-					} else {
-						terminal_printf("Fault code occurred during detection: %s\n", mc_interface_fault_to_string(res+100)); // faults are offset by -100 here
-						terminal_printf("For more info type \"faults\" to view all logged faults\n");
-					}
-
-					terminal_printf("Detection failed.\n");
-				}
-			} else {
-				terminal_printf("Invalid argument. Max power loss must be greater than 0\n");
-			}
-		} else {
-			terminal_printf("This command requires one argument. [Max_power_loss]\n");
-		}
 	} else if (strcmp(argv[0], "uptime") == 0) {
 		terminal_printf("Uptime: %.2f s\n", (double)chVTGetSystemTimeX() / (double)CH_CFG_ST_FREQUENCY);
 	} else if (strcmp(argv[0], "hall_analyze") == 0) {
@@ -1201,13 +1091,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		terminal_printf("status");
 		terminal_printf("  Print the motor state and measurements");
 
-		terminal_printf("can_id [id]");
-		terminal_printf("  Print or set the CAN ID of this controller");
-
-		terminal_printf("can_status [mask]");
-		terminal_printf("  Print or set which status messages are sent periodically on the CAN bus.");
-		terminal_printf("  Bit 0 is status 1, bit 5 is status 6. 0 turns them off.");
-
 		terminal_printf("motor_conf_reset");
 		terminal_printf("  Replace the stored motor configuration with the defaults");
 
@@ -1258,10 +1141,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 
 		terminal_printf("foc_detect_apply_all [max_power_loss_W]");
 		terminal_printf("  Detect and apply all motor settings, based on maximum resistive motor power losses.");
-
-		terminal_printf("foc_detect_apply_all_can [max_power_loss_W]");
-		terminal_printf("  Detect and apply all motor settings, based on maximum resistive motor power losses. Also");
-		terminal_printf("  initiates detection in all controllers found on the CAN-bus.");
 
 		terminal_printf("uptime");
 		terminal_printf("  Prints how many seconds have passed since boot.");
@@ -1314,6 +1193,11 @@ void terminal_add_fault_data(fault_data *data) {
 	if (fault_vec_write >= FAULT_VEC_LEN) {
 		fault_vec_write = 0;
 	}
+
+	fault_last = data->fault;
+	if (fault_count < UINT16_MAX) {
+		fault_count++;
+	}
 }
 
 mc_fault_code terminal_get_first_fault(void) {
@@ -1322,6 +1206,16 @@ mc_fault_code terminal_get_first_fault(void) {
 	} else {
 		return fault_vec[0].fault;
 	}
+}
+
+// Last fault since startup, FAULT_CODE_NONE without one
+mc_fault_code terminal_get_last_fault(void) {
+	return fault_last;
+}
+
+// Number of faults since startup
+uint16_t terminal_get_fault_count(void) {
+	return fault_count;
 }
 
 /**
