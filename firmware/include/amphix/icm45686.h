@@ -25,6 +25,7 @@ enum amphix_icm45686_id {
 };
 
 struct amphix_icm45686_sample {
+    int64_t timestamp_ms; /**< k_uptime_get() when the sample was read */
     struct sensor_value accel[3];
     struct sensor_value gyro[3];
     struct sensor_value temp;
@@ -69,11 +70,11 @@ int amphix_icm45686_update(enum amphix_icm45686_id id);
 int amphix_icm45686_get_latest(enum amphix_icm45686_id id, struct amphix_icm45686_sample *sample);
 
 struct amphix_ahrs_sample {
-    float quaternion[4];
-    float euler_deg[3];
-    float gravity[3];
-    float linear_accel[3];
-    float earth_accel[3];
+    float quaternion[4];   /**< w, x, y, z. Z of the earth frame points down */
+    float euler_deg[3];    /**< Roll, pitch, yaw */
+    float gravity[3];      /**< m/s2, points down */
+    float linear_accel[3]; /**< m/s2 without gravity, in the frame of the sensor */
+    float earth_accel[3];  /**< m/s2 without gravity, in the earth frame */
     bool initialising;
     bool angular_rate_recovery;
     bool acceleration_recovery;
@@ -82,6 +83,12 @@ struct amphix_ahrs_sample {
 
 /* The attitude of each IMU is estimated separately, in the frame of that sensor. */
 int amphix_ahrs_init(enum amphix_icm45686_id id);
+/**
+ * Estimate the attitude again, beginning with yaw 0. There is no attitude until the
+ * next sample, and it takes about 3 s to converge.
+ * @param id  IMU id.
+ * @return 0 on success, -EAGAIN before amphix_ahrs_init().
+ */
 int amphix_ahrs_reset(enum amphix_icm45686_id id);
 int amphix_ahrs_update_from_imu(enum amphix_icm45686_id id, const float accel_mps2[3], const float gyro_rads[3],
                                 float dt_s);
