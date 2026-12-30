@@ -11,8 +11,19 @@
 /* ch_port.c */
 void bldc_port_print_threads(int (*print)(const char *format, ...));
 
-/* storage.c: opens the ZMS partition, returns 0 or a negative errno */
+/* storage.c: waits for the external flash, returns 0 or a negative errno */
 int bldc_storage_init(void);
+/*
+ * Returns why the stored configuration is not used and what to do, or NULL. The motor
+ * cannot be enabled then. A configuration that was never stored is not a problem.
+ */
+const char *bldc_storage_problem(void);
+/*
+ * A configuration that could not be read is not overwritten, until the user asks for
+ * it. The problem is solved when the new configuration is stored.
+ */
+void bldc_storage_allow_replace_motor(void);
+void bldc_storage_allow_replace_app(void);
 
 /* hw_asr_h7.c: checks the silicon and the devices, returns 0 or a negative errno */
 int bldc_hw_init(void);

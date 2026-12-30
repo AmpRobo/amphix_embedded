@@ -2,13 +2,12 @@
 /*
  * Configuration storage. Replaces the EEPROM emulation in conf_general.c.
  *
- * The configurations are stored as ZMS entries in the bldc_storage partition,
- * which is in flash bank 2. NVS cannot be used: it is limited to sectors of
- * 64 KB, and those of the STM32H743 have 128 KB. The firmware runs from bank 1, so the CPU is not
- * stalled while the flash is written or erased. The motor is still released
- * first.
+ * The configurations are files on the external flash, see amphix/storage.h. Older
+ * firmware stored them in the internal flash, from there they are copied once.
  */
 
+#include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/device.h>
@@ -16,6 +15,10 @@
 #include <zephyr/kvss/zms.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/storage/flash_map.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/util.h>
+
+#include <amphix/storage.h>
 
 #include "app.h"
 #include "conf_general.h"
@@ -27,76 +30,199 @@
 
 LOG_MODULE_DECLARE(bldc, CONFIG_AMPHIX_BLDC_LOG_LEVEL);
 
-#define BLDC_STORAGE_PARTITION bldc_storage_partition
+#define FILE_IMPORTED   "bldc-imported"
+#define FILE_VAR_HW     "bldc-hw-%03d"
+#define FILE_VAR_CUSTOM "bldc-custom-%03d"
 
-/* ZMS entry IDs */
-#define ZMS_ID_BLDC_MCCONF      1U
-#define ZMS_ID_BLDC_APPCONF     2U
-#define ZMS_ID_BLDC_BACKUP      3U
-#define ZMS_ID_BLDC_VAR_HW      0x100U
-#define ZMS_ID_BLDC_VAR_CUSTOM  0x200U
+/* Increase it when the layout of a stored structure changes and its size does not */
+#define FILE_VERSION 1U
+
+/* The external flash is formatted at the first start */
+#define STORAGE_TIMEOUT K_SECONDS(5)
 
 volatile backup_data g_backup;
 
-static struct zms_fs m_zms;
-static bool m_mounted;
+/* Used by older firmware */
+#define ZMS_PARTITION bldc_storage_partition
 
-int bldc_storage_init(void)
+enum conf_file {
+	CONF_MOTOR,
+	CONF_APP,
+	CONF_BACKUP,
+};
+
+static const struct {
+	const char *name;
+	size_t len;
+	uint32_t zms_id; /* Of older firmware */
+} m_conf_files[] = {
+	[CONF_MOTOR] = {"bldc-motor", sizeof(mc_configuration), 1U},
+	[CONF_APP] = {"amphix-app", sizeof(app_configuration), 2U},
+	[CONF_BACKUP] = {"bldc-backup", sizeof(backup_data), 3U},
+};
+
+/*
+ * Bit masks of enum conf_file. The motor cannot be enabled while a file is
+ * unreadable, because the default configuration is used instead of it. Such a file is
+ * also protected: a command that changes a single value must not replace it with the
+ * default configuration.
+ */
+static atomic_t m_unreadable;
+static atomic_t m_protected;
+static int m_init_error;
+
+static int mount_internal_flash(struct zms_fs *zms)
 {
 	struct flash_pages_info page;
 	int ret;
 
-	m_zms.flash_device = PARTITION_DEVICE(BLDC_STORAGE_PARTITION);
-	m_zms.offset = PARTITION_OFFSET(BLDC_STORAGE_PARTITION);
+	zms->flash_device = PARTITION_DEVICE(ZMS_PARTITION);
+	zms->offset = PARTITION_OFFSET(ZMS_PARTITION);
+	zms->mount_flags = ZMS_MOUNT_FLAG_NO_FORMAT;
 
-	if (!device_is_ready(m_zms.flash_device)) {
+	if (!device_is_ready(zms->flash_device)) {
 		return -ENODEV;
 	}
 
-	ret = flash_get_page_info_by_offs(m_zms.flash_device, m_zms.offset, &page);
+	ret = flash_get_page_info_by_offs(zms->flash_device, zms->offset, &page);
 	if (ret < 0) {
 		return ret;
 	}
 
-	m_zms.sector_size = page.size;
-	m_zms.sector_count = PARTITION_SIZE(BLDC_STORAGE_PARTITION) / page.size;
+	zms->sector_size = page.size;
+	zms->sector_count = PARTITION_SIZE(ZMS_PARTITION) / page.size;
 
-	/*
-	 * Erases the partition if its content is not valid. The default
-	 * configuration is used then.
-	 */
-	ret = zms_mount_force(&m_zms);
-	m_mounted = (ret == 0);
+	return zms_mount(zms);
+}
+
+/*
+ * The internal flash keeps its content, so the older firmware still works. The file
+ * FILE_IMPORTED prevents that a configuration deleted later comes back from there.
+ */
+static int import_internal_flash(void)
+{
+	static struct zms_fs zms;
+	static union {
+		mc_configuration mcconf;
+		app_configuration appconf;
+		backup_data backup;
+	} data;
+	uint8_t imported = 0U;
+	int ret;
+
+	ret = amphix_storage_config_load(FILE_IMPORTED, FILE_VERSION, &imported,
+					 sizeof(imported));
+	if ((ret == 0) || (ret == -EBADMSG) || (ret == -ENOTSUP)) {
+		/* The content does not matter */
+		return 0;
+	}
+	if (ret != -ENOENT) {
+		return ret;
+	}
+
+	ret = mount_internal_flash(&zms);
+	if (ret < 0) {
+		LOG_INF("No configuration in the internal flash (%d)", ret);
+	}
+
+	for (size_t i = 0; (ret == 0) && (i < ARRAY_SIZE(m_conf_files)); i++) {
+		const char *const name = m_conf_files[i].name;
+		const size_t len = m_conf_files[i].len;
+
+		if (amphix_storage_config_load(name, FILE_VERSION, &data, len) != -ENOENT) {
+			/* Newer than the internal flash */
+			continue;
+		}
+		if (zms_read(&zms, m_conf_files[i].zms_id, &data, len) != (ssize_t)len) {
+			/* Not stored, or by a firmware with another layout */
+			continue;
+		}
+
+		ret = amphix_storage_config_save(name, FILE_VERSION, &data, len);
+		if (ret < 0) {
+			/* Repeated at the next start */
+			return ret;
+		}
+		imported++;
+		LOG_INF("Copied %s from the internal flash", name);
+	}
+
+	return amphix_storage_config_save(FILE_IMPORTED, FILE_VERSION, &imported,
+					  sizeof(imported));
+}
+
+int bldc_storage_init(void)
+{
+	m_init_error = amphix_storage_wait_ready(STORAGE_TIMEOUT);
+	if (m_init_error == 0) {
+		m_init_error = import_internal_flash();
+	}
+
+	return m_init_error;
+}
+
+const char *bldc_storage_problem(void)
+{
+	const atomic_val_t unreadable = atomic_get(&m_unreadable);
+
+	if (m_init_error < 0) {
+		return "The external flash does not work. Check \"storage status\", then restart";
+	}
+	if ((unreadable & BIT(CONF_MOTOR)) != 0) {
+		return "The motor configuration cannot be read. Restart, or replace it with the "
+		       "defaults with \"bldc motor_conf_reset\"";
+	}
+	if (unreadable != 0) {
+		return "The CAN and application configuration cannot be read. Restart, or replace "
+		       "it with the defaults with \"amphix can_id <id>\"";
+	}
+
+	return NULL;
+}
+
+void bldc_storage_allow_replace_motor(void)
+{
+	(void)atomic_and(&m_protected, ~BIT(CONF_MOTOR));
+}
+
+void bldc_storage_allow_replace_app(void)
+{
+	(void)atomic_and(&m_protected, ~(BIT(CONF_APP) | BIT(CONF_BACKUP)));
+}
+
+/* Returns 0, or a negative errno and leaves the data unchanged */
+static int load(const char *name, void *data, size_t len)
+{
+	int ret = amphix_storage_config_load(name, FILE_VERSION, data, len);
+
+	if ((ret < 0) && (ret != -ENOENT)) {
+		LOG_ERR("Reading %s failed: %d", name, ret);
+	}
 
 	return ret;
 }
 
-static bool load(uint16_t id, void *data, size_t len)
+static void set_unreadable(enum conf_file file)
 {
-	return m_mounted && (zms_read(&m_zms, id, data, len) == (ssize_t)len);
+	(void)atomic_or(&m_unreadable, BIT(file));
+	(void)atomic_or(&m_protected, BIT(file));
 }
 
-static bool write_entry(uint16_t id, const void *data, size_t len)
+/* A missing file is normal, the default configuration is right then */
+static int load_conf(enum conf_file file, void *data)
 {
-	ssize_t ret;
+	int ret = load(m_conf_files[file].name, data, m_conf_files[file].len);
 
-	if (!m_mounted) {
-		return false;
+	if ((ret < 0) && (ret != -ENOENT)) {
+		set_unreadable(file);
 	}
 
-	/* zms_write() returns 0 when the stored data is already the same */
-	ret = zms_write(&m_zms, id, data, len);
-	if ((ret != (ssize_t)len) && (ret != 0)) {
-		LOG_ERR("Writing entry %u failed: %d", id, (int)ret);
-		return false;
-	}
-
-	return true;
+	return ret;
 }
 
-static bool store(uint16_t id, const void *data, size_t len)
+static bool store(const char *name, const void *data, size_t len)
 {
-	bool ok;
+	int ret;
 
 	mc_interface_ignore_input_both(5000);
 	mc_interface_release_motor_override_both();
@@ -105,20 +231,58 @@ static bool store(uint16_t id, const void *data, size_t len)
 		return false;
 	}
 
-	/* A sector erase takes up to 4 s, and it runs with the scheduler enabled */
+	/* Takes up to several 100 ms, with the scheduler enabled */
 	timeout_configure_IWDT_slowest();
-	ok = write_entry(id, data, len);
+	ret = amphix_storage_config_save(name, FILE_VERSION, data, len);
 	timeout_configure_IWDT();
 	mc_interface_ignore_input_both(100);
 
-	return ok;
+	if (ret < 0) {
+		LOG_ERR("Writing %s failed: %d", name, ret);
+	}
+
+	return ret == 0;
+}
+
+static bool store_conf(enum conf_file file, const void *data)
+{
+	const char *const name = m_conf_files[file].name;
+
+	if ((atomic_get(&m_protected) & BIT(file)) != 0) {
+		LOG_ERR("%s not stored, it could not be read before", name);
+		return false;
+	}
+	if (!store(name, data, m_conf_files[file].len)) {
+		return false;
+	}
+	(void)atomic_and(&m_unreadable, ~BIT(file));
+
+	return true;
+}
+
+static bool load_var(const char *file_format, int address, eeprom_var *v)
+{
+	char file[AMPHIX_STORAGE_NAME_MAX + 1];
+
+	snprintf(file, sizeof(file), file_format, address);
+
+	return load(file, v, sizeof(*v)) == 0;
+}
+
+static bool store_var(const char *file_format, int address, const eeprom_var *v)
+{
+	char file[AMPHIX_STORAGE_NAME_MAX + 1];
+
+	snprintf(file, sizeof(file), file_format, address);
+
+	return store(file, v, sizeof(*v));
 }
 
 void conf_general_init(void)
 {
 	backup_data backup;
 
-	if (!load(ZMS_ID_BLDC_BACKUP, &backup, sizeof(backup)) ||
+	if ((load_conf(CONF_BACKUP, &backup) < 0) ||
 	    (backup.can_init_flag != BACKUP_VAR_INIT_CODE)) {
 		memset(&backup, 0, sizeof(backup));
 		backup.can_baud = APPCONF_CAN_BAUD_RATE;
@@ -138,7 +302,7 @@ bool conf_general_store_backup_data(void)
 {
 	const backup_data backup = g_backup;
 
-	return store(ZMS_ID_BLDC_BACKUP, &backup, sizeof(backup));
+	return store_conf(CONF_BACKUP, &backup);
 }
 
 bool conf_general_read_eeprom_var_hw(eeprom_var *v, int address)
@@ -146,7 +310,7 @@ bool conf_general_read_eeprom_var_hw(eeprom_var *v, int address)
 	if ((address < 0) || (address >= EEPROM_VARS_HW)) {
 		return false;
 	}
-	return load(ZMS_ID_BLDC_VAR_HW + address, v, sizeof(*v));
+	return load_var(FILE_VAR_HW, address, v);
 }
 
 bool conf_general_read_eeprom_var_custom(eeprom_var *v, int address)
@@ -154,7 +318,7 @@ bool conf_general_read_eeprom_var_custom(eeprom_var *v, int address)
 	if ((address < 0) || (address >= EEPROM_VARS_CUSTOM)) {
 		return false;
 	}
-	return load(ZMS_ID_BLDC_VAR_CUSTOM + address, v, sizeof(*v));
+	return load_var(FILE_VAR_CUSTOM, address, v);
 }
 
 bool conf_general_store_eeprom_var_hw(eeprom_var *v, int address)
@@ -162,7 +326,7 @@ bool conf_general_store_eeprom_var_hw(eeprom_var *v, int address)
 	if ((address < 0) || (address >= EEPROM_VARS_HW)) {
 		return false;
 	}
-	return store(ZMS_ID_BLDC_VAR_HW + address, v, sizeof(*v));
+	return store_var(FILE_VAR_HW, address, v);
 }
 
 bool conf_general_store_eeprom_var_custom(eeprom_var *v, int address)
@@ -170,7 +334,7 @@ bool conf_general_store_eeprom_var_custom(eeprom_var *v, int address)
 	if ((address < 0) || (address >= EEPROM_VARS_CUSTOM)) {
 		return false;
 	}
-	return store(ZMS_ID_BLDC_VAR_CUSTOM + address, v, sizeof(*v));
+	return store_var(FILE_VAR_CUSTOM, address, v);
 }
 
 static void report_corruption(mc_fault_code code)
@@ -183,10 +347,16 @@ static void report_corruption(mc_fault_code code)
 
 void conf_general_read_app_configuration(app_configuration *conf)
 {
-	if (load(ZMS_ID_BLDC_APPCONF, conf, sizeof(*conf))) {
-		if (conf->crc == app_calc_crc(conf)) {
-			return;
-		}
+	int ret = load_conf(CONF_APP, conf);
+
+	if ((ret == 0) && (conf->crc != app_calc_crc(conf))) {
+		set_unreadable(CONF_APP);
+		ret = -EBADMSG;
+	}
+	if (ret == 0) {
+		return;
+	}
+	if (ret == -EBADMSG) {
 		report_corruption(FAULT_CODE_FLASH_CORRUPTION_APP_CFG);
 	}
 
@@ -201,7 +371,7 @@ bool conf_general_store_app_configuration(app_configuration *conf)
 	bool ok;
 
 	conf->crc = app_calc_crc(conf);
-	ok = store(ZMS_ID_BLDC_APPCONF, conf, sizeof(*conf));
+	ok = store_conf(CONF_APP, conf);
 
 	g_backup.can_id = conf->controller_id;
 	g_backup.can_baud = conf->can_baud_rate;
@@ -211,14 +381,20 @@ bool conf_general_store_app_configuration(app_configuration *conf)
 
 void conf_general_read_mc_configuration(mc_configuration *conf, bool is_motor_2)
 {
+	int ret = load_conf(CONF_MOTOR, conf);
+
 	ARG_UNUSED(is_motor_2);
 
-	if (load(ZMS_ID_BLDC_MCCONF, conf, sizeof(*conf))) {
-		if (conf->crc == mc_interface_calc_crc(conf, false)) {
-			/* The six-step and DC modes of mcpwm.c are not available */
-			conf->motor_type = MOTOR_TYPE_FOC;
-			return;
-		}
+	if ((ret == 0) && (conf->crc != mc_interface_calc_crc(conf, false))) {
+		set_unreadable(CONF_MOTOR);
+		ret = -EBADMSG;
+	}
+	if (ret == 0) {
+		/* The six-step and DC modes of mcpwm.c are not available */
+		conf->motor_type = MOTOR_TYPE_FOC;
+		return;
+	}
+	if (ret == -EBADMSG) {
 		report_corruption(FAULT_CODE_FLASH_CORRUPTION_MC_CFG);
 	}
 
@@ -232,5 +408,5 @@ bool conf_general_store_mc_configuration(mc_configuration *conf, bool is_motor_2
 
 	conf->crc = mc_interface_calc_crc(conf, false);
 
-	return store(ZMS_ID_BLDC_MCCONF, conf, sizeof(*conf));
+	return store_conf(CONF_MOTOR, conf);
 }

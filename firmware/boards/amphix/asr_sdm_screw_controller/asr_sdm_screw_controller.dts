@@ -180,6 +180,36 @@ zephyr_udc0: &usbotg_fs {
 	st,gpio-control;
 	interrupts = <51 5>;
 	status = "okay";
+
+	/*
+	 * U4, W25Q128JVSIQ, 16 MB. /WP and /HOLD have pull-ups and are not
+	 * connected to the MCU, so there is no quad mode.
+	 */
+	ext_flash: flash@2 {
+		compatible = "jedec,spi-nor";
+		reg = <2>;
+		/* The flash allows 50 MHz for the read command that is used */
+		spi-max-frequency = <DT_FREQ_M(15)>;
+		jedec-id = [ef 40 18];
+		size = <DT_SIZE_M(128)>; /* 128 Mbit */
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* Separate, so that the log cannot use up the space */
+			ext_config_partition: partition@0 {
+				label = "ext-config";
+				reg = <0x00000000 DT_SIZE_M(1)>;
+			};
+
+			ext_log_partition: partition@100000 {
+				label = "ext-log";
+				reg = <0x00100000 DT_SIZE_M(15)>;
+			};
+		};
+	};
 };
 
 &rng {
@@ -204,7 +234,10 @@ zephyr_udc0: &usbotg_fs {
 			read-only;
 		};
 
-		/* Motor and application configuration, last two sectors of bank 2 */
+		/*
+		 * Motor and application configuration of older firmware, last two
+		 * sectors of bank 2. Now it is in ext_config_partition.
+		 */
 		bldc_storage_partition: partition@1c0000 {
 			compatible = "zephyr,mapped-partition";
 			label = "bldc-storage";

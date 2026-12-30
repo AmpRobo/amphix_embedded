@@ -19,13 +19,14 @@ Zephyr 上游没有这颗芯片对应的板子，所以仓库里自带一个自�
 | USB | OTG_FS 全速 device（`zephyr_udc0`），DM = PA11，DP = PA12，时钟来自 HSI48（48 MHz），不使用 VBUS 检测，枚举为一个 CDC ACM 串口（控制台） |
 | CAN | FDCAN1，RX = PD0，TX = PD1，收发器 TCAN334G（STB = PD3），默认 500 kbit/s |
 | RS-485 | J7，USART2：TX = PD5，RX = PD6，DE = PD4（硬件 DE，同时控制 `/RE`），收发器 MAX3485，接 Dynamixel 舵机，57600 8N1 |
-| SPI3 | SCK = PC10，MISO = PC11，MOSI = PC12，传感器板（J5）的气压计、磁力计和板载 Flash（U4，未启用）共用，时钟 3.75 MHz |
+| SPI3 | SCK = PC10，MISO = PC11，MOSI = PC12，传感器板（J5）的气压计、磁力计（3.75 MHz）和板载 Flash（15 MHz）共用 |
 | 气压计 BMP581 | 传感器板 U2，CS = PD11，SPI 模式 0（INT = PD13，未使用） |
 | 磁力计 MMC5983MA | 传感器板 U3，CS = PD12，SPI 模式 3（INT = PD14，未使用） |
+| 外部 Flash | 主控板 U4，W25Q128JVSIQ，16 MB，CS = PA15，SPI 模式 0。WP、HOLD 上拉，未接 MCU，不能用 Quad 模式 |
 | 电机功率级 | J8 外接 DRV8323H 驱动板（`hardware/boards/asr_sdm_screw_driver`），引脚见 [bldc 模块 README](../../drivers/bldc/README.md) |
 | IMU | ICM-45686，在 J5 外接的传感器板上，SPI2：SCK = PB13，MISO = PB14，MOSI = PB15，CS = PB12，时钟 15 MHz |
 | IMU2 | 第二颗 ICM-45686，同在传感器板上，SPI1：SCK = PB3，MISO = PB4，MOSI = PB5，CS = PD7，时钟 15 MHz |
-| 参数存储 | Flash bank 2 末尾 256 KB（`bldc_storage_partition`）；固件只能放在 bank 1 的 1 MB 内 |
+| 参数存储 | 外部 Flash 的 `/config`。片内 Flash bank 2 末尾 256 KB（`bldc_storage_partition`）是旧固件存电机参数的位置，只用于导入；固件只能放在 bank 1 的 1 MB 内 |
 | LED0（`led0`） | PE0，高电平点亮，待机时暗，驱动电机时亮 |
 | LED1（`led1`） | PE3，高电平点亮，有故障时按 BLDC 故障码闪烁对应次数 |
 | 其他已启用 | IWDG 看门狗（BLDC 使用）、RNG |
@@ -50,7 +51,7 @@ USB 设备信息（`prj.conf`）：厂商字符串 `AmpRobo`，产品字符串 `
 - CAN：FDCAN1，500 kbit/s，报文格式见 [CAN 协议](../../drivers/bldc/CAN_PROTOCOL.md)
 - 代码：调用 `amphix/bldc.h` 中的函数
 
-参数辨识、状态查看等调试操作在 USB 控制台的 shell 中进行，输入 `bldc help` 查看命令。
+参数辨识、状态查看等调试操作在 USB 控制台的 shell 中进行，输入 `bldc help` 查看电机命令，输入 `amphix` 查看 CAN 命令。
 
 ### IMU
 
@@ -137,6 +138,62 @@ if (amphix_dynamixel_app_is_ready()) {
 - 这些函数会忙等舵机应答，一次读写在 57600 下约 5 ms，舵机无应答时要等 20 ms 以上，不要在中断或高优先级线程里调用。
 - 舵机 ID 和波特率在 `boards/asr_sdm_screw_controller.overlay` 的 `&usart2` 节点里设置，要和舵机里的设置一致。
 
+### 外部 Flash：配置文件和日志
+
+[storage 库](../../lib/storage) 在 U4 上建立两个 LittleFS 文件系统，首次启动时自动格式化。**尚未在实物上验证**，目前只在仿真器上测试过。
+
+| 目录 | 分区 | 用途 |
+| --- | --- | --- |
+| `/config` | 1 MB | 各模块的配置文件 |
+| `/log` | 15 MB | 日志，最多 200 个文件，每个 64 KB |
+
+两者分开，日志写满不会占用配置文件的空间。Flash 的初始化和日志写入都在一个最低优先级的线程里进行，Flash 损坏或未焊接时，控制台日志、CAN 和 shell 照常，但不能使能电机（见下）。
+
+模块用下面的函数读写自己的配置，每个模块一个文件，带版本号和 CRC：
+
+```c
+#include <amphix/storage.h>
+
+#define IMU_CONFIG_VERSION 1 /* 结构体改动后加 1 */
+
+struct imu_config config = {.gyro_offset = {0}}; /* 默认值 */
+
+/* 在模块自己的线程里等待，不要在中断或高优先级线程里调用 */
+if (amphix_storage_wait_ready(K_SECONDS(5)) == 0) {
+	/* 没有文件、版本不符或文件损坏时返回错误，config 保持默认值 */
+	(void)amphix_storage_config_load("imu", IMU_CONFIG_VERSION, &config, sizeof(config));
+}
+
+amphix_storage_config_save("imu", IMU_CONFIG_VERSION, &config, sizeof(config));
+```
+
+- 保存中途断电或出错时，文件保留原来的内容。
+- 这些函数约需 1.8 KB 栈，现有传感器线程的栈只有 2 KB，在里面调用前要先加大。
+- 目前只有 BLDC 模块使用这个接口，文件是 `bldc-motor`（电机参数）、`amphix-app`（CAN ID、波特率、指令超时等）和 `bldc-backup`。
+- 文本等其他格式的文件可以直接用 Zephyr 的 `fs_open("/config/...")` 读写。
+
+电机参数：
+
+- 旧固件存在片内 Flash 里的参数，在新固件首次启动时自动复制到 `/config`，之后不再读取。片内的原数据保留，刷回旧固件时仍可使用。
+- **配置读取出错时不能使能电机**，`bldc_enable()` 返回 `-EIO`，处理方法见 [bldc 模块 README](../../drivers/bldc/README.md#配置读取出错)。从未保存过配置的新板子不算出错，使用默认参数，可以使能。
+- `bldc-imported` 文件表示已经导入过。删除它或执行 `storage format` 后，下次启动会再次导入片内的旧参数，但不覆盖已有的文件。
+
+日志：
+
+- 控制台上的所有日志都会写入，每次启动新建一个文件（`/log/00000001.log`、`00000002.log` ……），超过 200 个时删除最旧的。板上没有实时时钟，时间戳从启动时算起。
+- 最多每 5 秒存盘一次，断电会丢失最后几秒；出现错误级别的日志时约 1 秒内存盘。程序崩溃时的最后几条日志无法保存。
+- 文件大小、数量、存盘间隔和缓冲区用 `CONFIG_AMPHIX_STORAGE_LOG_*` 设置。
+
+在 USB 控制台的 shell 里操作：
+
+| 命令 | 作用 |
+| --- | --- |
+| `storage status` | 显示两个文件系统的剩余空间、当前日志文件，以及缓冲区满时丢失的字节数 |
+| `storage format` | 格式化 `/config`，只在它无法挂载时可用，会删除全部配置，包括电机参数 |
+| `fs ls /log` | 列出日志文件 |
+| `fs cat /log/00000001.log` | 显示日志文件 |
+| `fs rm /config/imu` | 删除配置文件，下次启动使用默认值 |
+
 ### 驱动电机之前
 
 门驱动默认锁定（`CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n`），电机不会转。解锁前按 [上电调试步骤](../../drivers/bldc/README.md#上电调试步骤) 操作。
@@ -163,7 +220,7 @@ BLDC 模块是 GPL-3.0-or-later，本工程编译出的固件对外分发时要�
 ```sh
 firmware/
 ├── app/asr_sdm_screw_controller/
-│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、舵机、IMU、气压计和磁力计
+│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、舵机、IMU、气压计和磁力计、文件系统
 │   ├── src/main.c
 │   ├── CMakeLists.txt
 │   ├── Kconfig
@@ -207,5 +264,6 @@ picocom /dev/ttyACM0
 - 在真实硬件上验证两颗 IMU，确认各自的安装方向
 - 在真实硬件上验证气压计和磁力计，确认磁力计的安装方向
 - 在真实硬件上验证 RS-485 和 Dynamixel 舵机，并确定正式使用时的控制接口（例如 CAN）
-- 补充其余外设（Flash 等）的引脚配置
+- 在真实硬件上验证外部 Flash
+- 补充其余外设（J4 的 I2C 等）的引脚配置
 - 根据需要启用 `firmware/drivers/`、`firmware/lib/` 下的复用模块

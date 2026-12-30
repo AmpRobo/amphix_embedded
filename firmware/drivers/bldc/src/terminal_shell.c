@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Runs the commands of terminal.c from the Zephyr shell: "bldc <command>".
+ * Runs the commands of terminal.c from the Zephyr shell: "bldc <command>", and
+ * "amphix <command>" for those that concern the CAN bus.
  *
  * Motor measurements take up to several minutes, so the commands run in their
  * own thread. The shell stays usable and "bldc stop" can abort them.
@@ -37,7 +38,8 @@ static K_MUTEX_DEFINE(m_print_mtx);
 /* The motor is held off with a fault, which has to be renewed before it expires */
 #define STOP_PERIOD K_MSEC(10)
 
-static THD_WORKING_AREA(m_command_wa, 3000);
+/* Storing a configuration needs about 1.8 KB of it */
+static THD_WORKING_AREA(m_command_wa, 5000);
 static thread_t *m_command_tp;
 static char m_command[CONFIG_SHELL_CMD_BUFF_SIZE];
 /* Shell that waits for the output, NULL while no command runs */
@@ -70,6 +72,8 @@ static int enable(const struct shell *sh)
 		shell_print(sh, "Motor control enabled");
 	} else if (ret == -EPERM) {
 		shell_error(sh, "The gate driver is locked (CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n)");
+	} else if (ret == -EIO) {
+		shell_error(sh, "Motor control is locked. %s", bldc_storage_problem());
 	} else {
 		shell_error(sh, "The aborted motor detection has not ended yet, try again");
 	}
@@ -120,10 +124,67 @@ static int stop(const struct shell *sh)
 	return 0;
 }
 
-static int cmd_bldc(const struct shell *sh, size_t argc, char **argv)
+/* Runs a command of terminal.c, argv[0] is its name */
+static int run_command(const struct shell *sh, size_t argc, char **argv)
 {
 	size_t len = 0;
 
+	if (m_command_tp == NULL) {
+		shell_error(sh, "The motor controller is not running");
+		return -EAGAIN;
+	}
+
+	if (!atomic_cas(&m_busy, 0, 1)) {
+		shell_error(sh, "Another command is running, \"bldc stop\" aborts it");
+		return -EBUSY;
+	}
+
+	/* Always fits, the shell has split a line of at most this size */
+	for (size_t i = 0; i < argc; i++) {
+		len += snprintf(&m_command[len], sizeof(m_command) - len, "%s%s",
+				(i > 0) ? " " : "", argv[i]);
+	}
+
+	k_sem_reset(&m_done);
+	m_shell = sh;
+	chEvtSignal(m_command_tp, EVT_COMMAND);
+	(void)k_sem_take(&m_done, SHELL_WAIT);
+
+	return 0;
+}
+
+SHELL_STATIC_SUBCMD_SET_CREATE(
+	m_amphix_commands,
+	SHELL_CMD_ARG(can_id, NULL,
+		      SHELL_HELP("Print or set the CAN ID of this controller", "[<0..254>]"),
+		      run_command, 1, 1),
+	SHELL_CMD_ARG(can_status, NULL,
+		      SHELL_HELP("Print or set which status messages are sent periodically.\n"
+				 "Bit 0 is status 1, bit 5 is status 6. 0 turns them off.",
+				 "[<0..63>]"),
+		      run_command, 1, 1),
+	SHELL_CMD_ARG(foc_detect_apply_all_can, NULL,
+		      SHELL_HELP("Detect and apply the motor settings of all controllers on the "
+				 "CAN bus. The motors turn.",
+				 "<max. motor power loss in W>"),
+		      run_command, 2, 0),
+	SHELL_SUBCMD_SET_END);
+
+SHELL_CMD_REGISTER(amphix, &m_amphix_commands, "CAN bus commands", NULL);
+
+static bool is_amphix_command(const char *name)
+{
+	for (size_t i = 0; m_amphix_commands.entry[i].syntax != NULL; i++) {
+		if (strcmp(name, m_amphix_commands.entry[i].syntax) == 0) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static int cmd_bldc(const struct shell *sh, size_t argc, char **argv)
+{
 	if (m_command_tp == NULL) {
 		shell_error(sh, "The motor controller is not running");
 		return -EAGAIN;
@@ -149,23 +210,12 @@ static int cmd_bldc(const struct shell *sh, size_t argc, char **argv)
 		return enable(sh);
 	}
 
-	if (!atomic_cas(&m_busy, 0, 1)) {
-		shell_error(sh, "Another command is running, \"bldc stop\" aborts it");
-		return -EBUSY;
+	if (is_amphix_command(argv[1])) {
+		shell_error(sh, "Use \"amphix %s\"", argv[1]);
+		return -EINVAL;
 	}
 
-	/* Always fits, the shell has split a line of at most this size */
-	for (size_t i = 1; i < argc; i++) {
-		len += snprintf(&m_command[len], sizeof(m_command) - len, "%s%s",
-				(i > 1) ? " " : "", argv[i]);
-	}
-
-	k_sem_reset(&m_done);
-	m_shell = sh;
-	chEvtSignal(m_command_tp, EVT_COMMAND);
-	(void)k_sem_take(&m_done, SHELL_WAIT);
-
-	return 0;
+	return run_command(sh, argc - 1, &argv[1]);
 }
 
 SHELL_CMD_REGISTER(bldc, NULL, "BLDC motor controller, see \"bldc help\"", cmd_bldc);

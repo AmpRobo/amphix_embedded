@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config AMPHIX_STORAGE
+	bool "AmphiX storage on the external flash"
+	default n
+	depends on SPI_NOR && FLASH_MAP
+	depends on FILE_SYSTEM_LITTLEFS
+	select CRC
+	select EVENTS
+	help
+	  Mounts two LittleFS file systems on an external SPI NOR flash, one for
+	  the configuration files of the modules and one for the log. The
+	  devicetree needs a zephyr,fstab,littlefs node for each, with the labels
+	  storage_config_fs and storage_log_fs, and zephyr,deferred-init on the
+	  flash.
+
+if AMPHIX_STORAGE
+
+config AMPHIX_STORAGE_THREAD_STACK_SIZE
+	int "Storage thread stack size"
+	default 3072
+
+config AMPHIX_STORAGE_THREAD_PRIORITY
+	int "Storage thread priority"
+	default 14
+	help
+	  Preemptible priority of the thread that mounts the file systems and
+	  writes the log. It should be the lowest one, because the flash driver
+	  has no timeout and polls a flash that stays busy.
+
+config AMPHIX_STORAGE_SHELL
+	bool "Storage shell commands"
+	default y
+	depends on SHELL
+	help
+	  Adds the "storage" shell command: state of the file systems, and
+	  formatting of a configuration file system that cannot be mounted.
+
+config AMPHIX_STORAGE_LOG
+	bool "Write the log to the external flash"
+	default n
+	depends on LOG_MODE_DEFERRED
+	select LOG_OUTPUT
+	select LOG_BACKEND_SUPPORTS_FORMAT_TIMESTAMP
+	help
+	  Log backend that writes all messages to numbered files. A new file is
+	  started at every boot and when a file is full. The oldest files are
+	  deleted.
+
+if AMPHIX_STORAGE_LOG
+
+config AMPHIX_STORAGE_LOG_FILE_SIZE_KB
+	int "Size of a log file in KiB"
+	default 64
+	range 4 1024
+
+config AMPHIX_STORAGE_LOG_FILES
+	int "Number of log files to keep"
+	default 200
+	range 2 10000
+	help
+	  All files together may use up to 90 % of the log partition.
+
+config AMPHIX_STORAGE_LOG_SYNC_INTERVAL_MS
+	int "Longest time until messages are stored, in milliseconds"
+	default 5000
+	range 100 600000
+	help
+	  The messages since the last sync are lost if the power fails. An error
+	  message is stored at once, together with the messages before it. Every
+	  sync erases a 4 KB block, so a shorter interval wears out the flash
+	  faster.
+
+config AMPHIX_STORAGE_LOG_BUFFER_SIZE
+	int "Size of the log buffer in RAM"
+	default 8192
+	range 512 32767
+	help
+	  Holds the messages until the file system is mounted and while the flash
+	  is busy. Messages that do not fit are dropped.
+
+endif # AMPHIX_STORAGE_LOG
+
+endif # AMPHIX_STORAGE

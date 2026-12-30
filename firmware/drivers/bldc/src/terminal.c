@@ -270,6 +270,9 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		terminal_printf("State       : %s", !mc_interface_is_enabled() ? "disabled" :
 				motor_hold_active() ? "held" :
 				mc_interface_get_state() == MC_STATE_RUNNING ? "running" : "enabled, off");
+		if (bldc_storage_problem() != NULL) {
+			terminal_printf("Locked      : %s", bldc_storage_problem());
+		}
 		terminal_printf("Fault       : %s", mc_interface_fault_to_string(mc_interface_get_fault()));
 		terminal_printf("Supply      : %.2f V", (double)mc_interface_get_input_voltage_filtered());
 		terminal_printf("Motor       : %.2f A", (double)mc_interface_get_tot_current_filtered());
@@ -284,6 +287,7 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		if (argc == 1) {
 			terminal_printf("CAN ID: %d", app_get_configuration()->controller_id);
 		} else if (sscanf(argv[1], "%d", &id) == 1 && id >= 0 && id <= 254) { // 255 addresses all controllers
+			bldc_storage_allow_replace_app();
 			store_can_settings(id, app_get_configuration()->can_status_msgs_r1);
 		} else {
 			terminal_printf("Invalid argument. The ID has to be 0 to 254.");
@@ -301,6 +305,7 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		mc_configuration *mcconf = mempools_alloc_mcconf();
 		memset(mcconf, 0, sizeof(*mcconf));
 		conf_defaults_set_mcconf(mcconf);
+		bldc_storage_allow_replace_motor();
 		if (conf_general_store_mc_configuration(mcconf, mc_interface_get_motor_thread() == 2)) {
 			mc_interface_set_configuration(mcconf);
 			terminal_printf("Motor configuration reset. Run the motor detection again.");
@@ -1173,7 +1178,7 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 
 	// The help command
 	else if (strcmp(argv[0], "help") == 0) {
-		terminal_printf("Valid commands are:");
+		terminal_printf("The commands for the CAN bus are listed by \"amphix\". Valid commands are:");
 		terminal_printf("help");
 		terminal_printf("  Show this help");
 
@@ -1200,13 +1205,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 
 		terminal_printf("status");
 		terminal_printf("  Print the motor state and measurements");
-
-		terminal_printf("can_id [id]");
-		terminal_printf("  Print or set the CAN ID of this controller");
-
-		terminal_printf("can_status [mask]");
-		terminal_printf("  Print or set which status messages are sent periodically on the CAN bus.");
-		terminal_printf("  Bit 0 is status 1, bit 5 is status 6. 0 turns them off.");
 
 		terminal_printf("motor_conf_reset");
 		terminal_printf("  Replace the stored motor configuration with the defaults");
@@ -1258,10 +1256,6 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 
 		terminal_printf("foc_detect_apply_all [max_power_loss_W]");
 		terminal_printf("  Detect and apply all motor settings, based on maximum resistive motor power losses.");
-
-		terminal_printf("foc_detect_apply_all_can [max_power_loss_W]");
-		terminal_printf("  Detect and apply all motor settings, based on maximum resistive motor power losses. Also");
-		terminal_printf("  initiates detection in all controllers found on the CAN-bus.");
 
 		terminal_printf("uptime");
 		terminal_printf("  Prints how many seconds have passed since boot.");

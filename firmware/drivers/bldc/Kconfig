@@ -7,6 +7,7 @@ config AMPHIX_BLDC
 	depends on !ADC
 	depends on CPU_HAS_FPU && FPU
 	depends on CAN && GPIO && PINCTRL
+	depends on AMPHIX_STORAGE
 	depends on FLASH && FLASH_MAP && ZMS
 	select FPU_SHARING
 	select EVENTS
@@ -46,7 +47,8 @@ config AMPHIX_BLDC_SHELL
 	default y
 	help
 	  Adds the "bldc" shell command: state and fault information, motor
-	  parameter detection and test functions.
+	  parameter detection and test functions. The commands for the CAN bus are
+	  in the "amphix" shell command.
 
 config AMPHIX_BLDC_THREAD_PRIORITY
 	int "Priority of the normal BLDC threads"

@@ -175,7 +175,7 @@ int bldc_init(void)
 
 	ret = bldc_storage_init();
 	if (ret < 0) {
-		/* Usable with the default configuration, storing it fails */
+		/* CAN and the shell work with the default configuration */
 		LOG_ERR("Configuration storage is not available: %d", ret);
 	}
 	conf_general_init();
@@ -209,7 +209,11 @@ int bldc_init(void)
 
 	LOG_INF("BLDC %d.%02d ready, CAN ID %u, current range %d A", FW_VERSION_MAJOR,
 		FW_VERSION_MINOR, appconf->controller_id, (int)(BLDC_CURRENT_FULL_SCALE + 0.5f));
-	LOG_INF("Motor control is disabled, enable it with \"bldc enable\" or over CAN");
+	if (bldc_storage_problem() != NULL) {
+		LOG_ERR("Motor control is locked. %s", bldc_storage_problem());
+	} else {
+		LOG_INF("Motor control is disabled, enable it with \"bldc enable\" or over CAN");
+	}
 
 	mempools_free_appconf(appconf);
 
@@ -223,6 +227,9 @@ int bldc_enable(void)
 	}
 	if (bldc_hw_gate_driver_locked()) {
 		return -EPERM;
+	}
+	if (bldc_storage_problem() != NULL) {
+		return -EIO;
 	}
 	return mc_interface_enable() ? 0 : -EBUSY;
 }

@@ -74,7 +74,7 @@ amphix_embedded/
 │   ├── drivers/                  # 依赖具体外设的驱动
 │   │   └── bldc/  bmp581/  dynamixel/  icm45686/  led/  mmc5983ma/
 │   ├── lib/                      # 协议、算法、后台服务
-│   │   └── comm/  fusion/  interface/  monitor/
+│   │   └── comm/  fusion/  interface/  monitor/  storage/
 │   ├── include/amphix/           # 公共头文件，用 #include <amphix/xxx.h> 引用
 │   ├── dts/bindings/             # 自定义 devicetree binding
 │   ├── bootloader/               # MCUboot 配置与签名公钥

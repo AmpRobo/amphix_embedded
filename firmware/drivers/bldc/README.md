@@ -29,7 +29,7 @@ bldc/
     ├── motor/           # FOC、观测器、电流/速度/位置环、虚拟电机
     ├── hw/              # PWM、ADC 采样、门驱动、硬件上限和默认值（hw_asr_h7.*）
     ├── comm/            # CAN 协议、BMS
-    ├── config/          # 默认参数、参数存储（ZMS）、参数辨识
+    ├── config/          # 默认参数、参数存储（外部 Flash）、参数辨识
     ├── platform/        # 线程、事件、CAN 到 Zephyr 的适配层
     └── app/ driver/ util/
 ```
@@ -72,8 +72,10 @@ ADC 通道写在 `src/hw/hw_asr_h7.c` 里，改引脚时要同时改这个文件
 
 ```c
 #include <amphix/bldc.h>
+#include <amphix/storage.h>
 
-bldc_init();                /* 阻塞，最长约 15 s（等待电压稳定并测零偏） */
+amphix_storage_start();     /* 参数存在外部 Flash 中 */
+bldc_init();                /* 阻塞，最长约 20 s（等待外部 Flash、电压稳定并测零偏） */
 bldc_enable();              /* 允许驱动电机，上电后默认是禁用的 */
 bldc_set_erpm(3000.0f);     /* 要周期性调用，默认 1 s 没有新指令就释放电机 */
 bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() */
@@ -81,9 +83,11 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 
 `prj.conf` 需要的选项见 `firmware/app/asr_sdm_screw_controller/prj.conf`。
 
+参数保存在外部 Flash 的 `/config` 中，要先调用 `amphix_storage_start()`，再调用 `bldc_init()`。文件说明见 [应用 README](../../app/asr_sdm_screw_controller/README.md#外部-flash配置文件和日志)。
+
 ### shell 命令
 
-启用 `CONFIG_SHELL` 后，在控制台输入 `bldc <命令>`，`bldc help` 列出全部命令。常用的有：
+启用 `CONFIG_SHELL` 后，电机命令是 `bldc <命令>`，用 `bldc help` 列出；CAN 相关的命令是 `amphix <命令>`，用 `amphix` 列出。常用的有：
 
 | 命令 | 作用 |
 | --- | --- |
@@ -91,14 +95,15 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 | `bldc disable` | 停止电机控制：立即关断输出，并忽略所有驱动指令，直到 `bldc enable` |
 | `bldc hold [A]` | 刹停并抱死电机，直到 `bldc stop`。默认 0.2 A |
 | `bldc stop` | 释放电机，并中止正在运行的命令。电机控制仍是启用状态 |
-| `bldc status` | 是否启用、电压、电流、转速、温度、当前故障 |
+| `bldc status` | 是否启用、是否因配置出错而锁定、电压、电流、转速、温度、当前故障 |
 | `bldc faults` | 上电以来的故障记录 |
 | `bldc hw_status` | 固件版本、电流零偏、量程、死区 |
 | `bldc foc_detect_apply_all <W>` | 辨识电机参数并保存。参数是允许的电机发热功率，**电机会转动** |
 | `bldc foc_openloop <A> <erpm>` | 开环转动，1 s 后因指令超时停止 |
-| `bldc can_id [id]` | 查看或设置 CAN ID（0–254） |
-| `bldc can_status [数值]` | 查看或设置周期发送的状态报文，默认 0（不发送）。一般不需要，用 CAN 命令 71 查询即可 |
 | `bldc motor_conf_reset` | 电机参数恢复默认值 |
+| `amphix can_id [id]` | 查看或设置 CAN ID（0–254） |
+| `amphix can_status [数值]` | 查看或设置周期发送的状态报文，默认 0（不发送）。一般不需要，用 CAN 命令 71 查询即可 |
+| `amphix foc_detect_apply_all_can <W>` | 辨识本机和 CAN 总线上所有控制器的电机参数并保存，**所有电机都会转动**。用 `bldc stop` 中止本机的辨识 |
 
 `bldc enable` / `bldc disable` 的行为：
 
@@ -124,6 +129,18 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 没有命令在运行时，`bldc stop` 只屏蔽新指令 1 s，之后 CAN 或应用代码仍可驱动电机。要一直停止，请用 `bldc disable`。
 
 PID、限温等其他参数不能在线修改，要改 `src/hw/hw_asr_h7.h` 中的默认值（可用的名称见 `src/motor/mcconf_default.h` 和 `src/app/appconf_default.h`）。Flash 中已有参数时，默认值要执行 `bldc motor_conf_reset` 后才生效。
+
+### 配置读取出错
+
+外部 Flash 不工作，或参数文件损坏、版本不符时，控制器用默认参数启动，**并拒绝使能电机**，`bldc enable`、CAN 命令 69 和 `bldc_enable()` 都一样。CAN 和 shell 仍可使用，但 **CAN ID 和波特率也可能退回默认值**（ID 由芯片 UUID 算出，500 kbit/s）。`bldc status` 的 `Locked` 一行显示原因。
+
+| 原因 | 处理 |
+| --- | --- |
+| 外部 Flash 不工作 | 用 `storage status` 检查，修复后重启 |
+| 电机参数读不出 | 先重启再试。仍然出错时执行 `bldc motor_conf_reset`，然后重新辨识电机参数 |
+| CAN 和应用配置读不出 | 先重启再试。仍然出错时执行 `amphix can_id <ID>`，波特率等其他设置要重新设定 |
+
+在此之前，其他保存命令（例如 CAN 上修改电流上限或波特率）不会写入读不出的文件，以免用默认值覆盖它并解除锁定。
 
 ### CAN 协议
 

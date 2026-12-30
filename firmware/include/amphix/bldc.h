@@ -24,8 +24,12 @@ struct bldc_status {
 
 /*
  * Starts the motor controller, the CAN interface, the shell commands and the
- * watchdog. Call it once from a thread. It blocks for up to about 15 s, because
- * it waits for a stable supply voltage and measures the current offsets.
+ * watchdog. Call it once from a thread, after amphix_storage_start(). It blocks for
+ * up to about 20 s, because it waits for the external flash and for a stable supply
+ * voltage, and measures the current offsets.
+ *
+ * If the stored configuration cannot be read, the default configuration is used, also
+ * for the CAN ID and the CAN bitrate. The motor cannot be enabled then.
  *
  * Returns 0 or a negative errno value. On an error the gate driver stays off.
  */
@@ -38,8 +42,9 @@ int bldc_init(void);
  * and 70 call these two functions.
  *
  * Returns 0, -EAGAIN before bldc_init() has finished, -EPERM if the gate driver
- * is locked by CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE, or -EBUSY while a motor
- * detection that bldc_disable() has aborted is still ending.
+ * is locked by CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE, -EIO if the stored
+ * configuration cannot be read ("bldc status" shows what to do), or -EBUSY while a
+ * motor detection that bldc_disable() has aborted is still ending.
  */
 int bldc_enable(void);
 

@@ -18,6 +18,9 @@
  * thread, which does not switch on the torque. It is commanded with the functions in
  * amphix/dynamixel.h, or for tests with the shell command "dxl" on the USB console.
  *
+ * The external flash (firmware/lib/storage) holds the configuration files of the
+ * modules and the log. Without it the motor controller uses its default configuration.
+ *
  * System LEDs, driven by the BLDC module:
  *   led0 (PE0): dim when idle, bright while the motor is driven
  *   led1 (PE3): blinks the BLDC fault code, off without a fault
@@ -32,6 +35,7 @@
 #include <amphix/icm45686_thread.h>
 #include <amphix/mmc5983ma_thread.h>
 #include <amphix/robot_base.h>
+#include <amphix/storage.h>
 
 LOG_MODULE_REGISTER(screw_controller, LOG_LEVEL_INF);
 
@@ -123,7 +127,11 @@ int main(void)
 		LOG_WRN("Gate driver locked (CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n)");
 	}
 
-	/* Before bldc_init(), which can block for 15 s */
+	/*
+	 * Before bldc_init(), which can block for 20 s. The storage starts first,
+	 * bldc_init() waits for it to read the motor configuration.
+	 */
+	(void)amphix_storage_start();
 	start_imu();
 	start_baro();
 	start_mag();
