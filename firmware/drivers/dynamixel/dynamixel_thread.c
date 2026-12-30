@@ -32,16 +32,12 @@ static void dxl_thread_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-	int ret;
-
 	if (DXL_STARTUP_DELAY_MS > 0) {
 		k_sleep(K_MSEC(DXL_STARTUP_DELAY_MS));
 	}
 
-	ret = amphix_dynamixel_app_init();
-	if (ret < 0) {
-		LOG_WRN("Dynamixel bring-up 失败: %d (继续运行)", ret);
-	}
+	/* Logs the servos that do not answer */
+	(void)amphix_dynamixel_app_init_all();
 
 	/* No periodic work yet; park the thread so its stack stays reserved
 	 * for future periodic state polling without terminating the thread. */

@@ -57,7 +57,7 @@
 		compatible = "dynamixel-rs485";
 		status = "okay";
 		dir-gpios = <&xiao_d 2 GPIO_ACTIVE_HIGH>; /* D2 = GP28 */
-		servo-id = <1>;
+		servo-ids = <1>;
 		reply-timeout-us = <20000>;
 		turnaround-delay-us = <2000>;
 	};
