@@ -60,7 +60,7 @@ int amphix_dynamixel_app_init(void)
 		return ret;
 	}
 
-	LOG_INF("开始 Dynamixel bring-up: UART1, baud=57600, dir=GP28(D2), id=1");
+	LOG_INF("开始 Dynamixel bring-up");
 
 	ret = amphix_dynamixel_ping(&model_number, &firmware_version);
 	if (ret < 0) {

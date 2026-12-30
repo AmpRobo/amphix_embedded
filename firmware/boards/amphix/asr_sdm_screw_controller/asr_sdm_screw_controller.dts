@@ -12,6 +12,7 @@
  * USB:     OTG_FS device, DM = PA11, DP = PA12, 48 MHz from HSI48.
  * LEDs:    LED0 = PE0, LED1 = PE3 (active high).
  * CAN:     FDCAN1, RX = PD0, TX = PD1, TCAN334G with STB = PD3.
+ * RS-485:  USART2 on J7, TX = PD5, RX = PD6, DE = PD4, MAX3485.
  * SPI3:    SCK = PC10, MISO = PC11, MOSI = PC12, shared by the flash U4 and the
  *          barometer and magnetometer of the sensor board on J5.
  *
@@ -104,6 +105,28 @@
 
 &pwr {
 	power-supply = "ldo";
+};
+
+/*
+ * RS-485 on J7, half-duplex transceiver U6 (MAX3485). DE and /RE of U6 are
+ * connected, the USART drives both with its DE output: it sends while PD4 is
+ * high and receives while it is low.
+ */
+&usart2 {
+	pinctrl-0 = <&usart2_tx_pd5 &usart2_rx_pd6 &usart2_de_pd4>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	de-enable;
+	/*
+	 * In 1/16 bit. U6 is switched on one bit before the start bit, and off
+	 * shortly after the stop bit, because the answer can follow at once.
+	 */
+	de-assert-time = <16>;
+	de-deassert-time = <2>;
+	/* 16 bytes in each direction */
+	fifo-enable;
+	interrupts = <38 5>;
+	status = "okay";
 };
 
 /* J3 */

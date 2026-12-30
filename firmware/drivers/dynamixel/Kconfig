@@ -6,8 +6,17 @@ config AMPHIX_DYNAMIXEL
 	depends on SERIAL && GPIO
 	help
 	  Driver helpers for a single XM430-class Dynamixel servo connected over
-	  an external RS-485 transceiver with manual direction control for
-	  half-duplex Protocol 2.0 transactions.
+	  an external RS-485 transceiver for half-duplex Protocol 2.0
+	  transactions. The transceiver direction is controlled with a GPIO, or
+	  by the UART when it has a driver enable (DE) output.
+
+config AMPHIX_DYNAMIXEL_SHELL
+	bool "Dynamixel shell commands"
+	default y
+	depends on AMPHIX_DYNAMIXEL && SHELL
+	help
+	  Adds the "dxl" shell command to test the servo: ping, torque, and
+	  reading and setting the position.
 
 config AMPHIX_DYNAMIXEL_THREAD
 	bool "AmphiX Dynamixel background bring-up thread"

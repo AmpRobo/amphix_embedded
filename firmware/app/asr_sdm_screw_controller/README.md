@@ -18,6 +18,7 @@ Zephyr 上游没有这颗芯片对应的板子，所以仓库里自带一个自�
 | 调试接口 | SWD，PA13（SWDIO）/ PA14（SWCLK） |
 | USB | OTG_FS 全速 device（`zephyr_udc0`），DM = PA11，DP = PA12，时钟来自 HSI48（48 MHz），不使用 VBUS 检测，枚举为一个 CDC ACM 串口（控制台） |
 | CAN | FDCAN1，RX = PD0，TX = PD1，收发器 TCAN334G（STB = PD3），默认 500 kbit/s |
+| RS-485 | J7，USART2：TX = PD5，RX = PD6，DE = PD4（硬件 DE，同时控制 `/RE`），收发器 MAX3485，接 Dynamixel 舵机，57600 8N1 |
 | SPI3 | SCK = PC10，MISO = PC11，MOSI = PC12，传感器板（J5）的气压计、磁力计和板载 Flash（U4，未启用）共用，时钟 3.75 MHz |
 | 气压计 BMP581 | 传感器板 U2，CS = PD11，SPI 模式 0（INT = PD13，未使用） |
 | 磁力计 MMC5983MA | 传感器板 U3，CS = PD12，SPI 模式 3（INT = PD14，未使用） |
@@ -96,6 +97,46 @@ if (amphix_mmc5983ma_get_latest(&mag) == 0) {
 - 在设备树里设置 `press-iir` / `temp-iir` 不会影响线程读到的数据：Zephyr 4.5 的 BMP581 驱动没有把滤波后的值切换到数据寄存器。
 - 误开 `CONFIG_STM32_TEMP`（见上一节）时，配置阶段只有一条 `AMPHIX_BLDC ... got the value 'n'` 警告，随后编译失败，报错是片内温度驱动的 ADC 断言，或找不到 `bldc_init`，不会直接指出原因。
 
+### Dynamixel 舵机
+
+[dynamixel 驱动](../../drivers/dynamixel) 通过 J7 上的 RS-485 控制一个 XM430 舵机（协议 2.0，ID 1，57600），接线见 [驱动 README](../../drivers/dynamixel/README.md)。**尚未在实物上验证**。
+
+启动时由一个后台线程完成 PING，把 Status Return Level 设为 2、工作模式设为位置控制（3），再读取位置限位和当前位置。这个过程不会打开扭矩，舵机不会转动。
+
+上板调试时在 USB 控制台的 shell 里操作：
+
+| 命令 | 作用 |
+| --- | --- |
+| `dxl ping` | 显示型号和固件版本，用来检查接线、ID 和波特率 |
+| `dxl init` | 重新初始化，舵机比主控板晚上电时使用 |
+| `dxl torque on` | 先把目标位置设为当前位置，再打开扭矩，避免舵机转到以前的目标位置 |
+| `dxl torque off` | 关闭扭矩，未初始化时也可以用 |
+| `dxl position` | 显示当前位置 |
+| `dxl position <0..4095>` | 转到目标位置，4096 为一圈；要先打开扭矩，超出舵机位置限位的目标会被拒绝 |
+
+`dxl torque on` 在当前位置超出限位时会拒绝打开扭矩，需要先用手把输出轴转到限位以内。
+
+程序里用下面的函数控制，目前没有接入 CAN：
+
+```c
+#include <amphix/dynamixel.h>
+
+int32_t position;
+
+if (amphix_dynamixel_app_is_ready()) {
+	amphix_dynamixel_app_handle_torque(0, true);
+	/* 超出舵机位置限位的目标会被忽略 */
+	amphix_dynamixel_app_handle_goal_position(0, 2048);
+	amphix_dynamixel_app_handle_position_read(0, &position);
+}
+```
+
+- 第一个参数是关节序号，不是舵机 ID，目前只有 0 有效。
+- 初始化只做一次。舵机没接或没上电时只打印警告，不影响电机控制；舵机上电后要执行 `dxl init`，或再次调用 `amphix_dynamixel_app_init()`。
+- `amphix_dynamixel_app_handle_torque()` 只切换扭矩，不会像 `dxl torque on` 那样先把目标位置设为当前位置。
+- 这些函数会忙等舵机应答，一次读写在 57600 下约 5 ms，舵机无应答时要等 20 ms 以上，不要在中断或高优先级线程里调用。
+- 舵机 ID 和波特率在 `boards/asr_sdm_screw_controller.overlay` 的 `&usart2` 节点里设置，要和舵机里的设置一致。
+
 ### 驱动电机之前
 
 门驱动默认锁定（`CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n`），电机不会转。解锁前按 [上电调试步骤](../../drivers/bldc/README.md#上电调试步骤) 操作。
@@ -122,7 +163,7 @@ BLDC 模块是 GPL-3.0-or-later，本工程编译出的固件对外分发时要�
 ```sh
 firmware/
 ├── app/asr_sdm_screw_controller/
-│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、IMU、气压计和磁力计
+│   ├── boards/asr_sdm_screw_controller.overlay    # 应用层 overlay：USB 串口、功率级参数、舵机、IMU、气压计和磁力计
 │   ├── src/main.c
 │   ├── CMakeLists.txt
 │   ├── Kconfig
@@ -165,5 +206,6 @@ picocom /dev/ttyACM0
 - 在真实硬件上验证电机控制和功率级参数
 - 在真实硬件上验证两颗 IMU，确认各自的安装方向
 - 在真实硬件上验证气压计和磁力计，确认磁力计的安装方向
-- 补充其余外设（RS-485、Flash 等）的引脚配置
+- 在真实硬件上验证 RS-485 和 Dynamixel 舵机，并确定正式使用时的控制接口（例如 CAN）
+- 补充其余外设（Flash 等）的引脚配置
 - 根据需要启用 `firmware/drivers/`、`firmware/lib/` 下的复用模块
