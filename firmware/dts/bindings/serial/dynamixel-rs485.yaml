@@ -9,11 +9,15 @@ include: uart-device.yaml
 properties:
   dir-gpios:
     type: phandle-array
-    required: true
     description: >
       Driver direction pin for the external RS-485 transceiver. The pin is
       asserted before sending a packet and deasserted before waiting for the
       servo status packet.
+
+      Leave it out when the UART controls the direction with its driver enable
+      (DE) output. The UART is then set to RS-485 mode, and the initialization
+      fails if its driver does not support that. The DE pin and its timing are
+      configured in the UART node.
 
   servo-id:
     type: int

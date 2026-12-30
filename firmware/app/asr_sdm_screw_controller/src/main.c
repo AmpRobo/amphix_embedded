@@ -14,6 +14,10 @@
  * writes the samples and the attitude of each to unit_status. Motor control does not
  * depend on them.
  *
+ * The Dynamixel servo on RS-485 (firmware/drivers/dynamixel) is set up by its own
+ * thread, which does not switch on the torque. It is commanded with the functions in
+ * amphix/dynamixel.h, or for tests with the shell command "dxl" on the USB console.
+ *
  * System LEDs, driven by the BLDC module:
  *   led0 (PE0): dim when idle, bright while the motor is driven
  *   led1 (PE3): blinks the BLDC fault code, off without a fault
@@ -24,6 +28,7 @@
 
 #include <amphix/bldc.h>
 #include <amphix/bmp581_thread.h>
+#include <amphix/dynamixel_thread.h>
 #include <amphix/icm45686_thread.h>
 #include <amphix/mmc5983ma_thread.h>
 #include <amphix/robot_base.h>
@@ -89,6 +94,19 @@ static void start_mag(void)
 	}
 }
 
+static void start_dynamixel(void)
+{
+	int ret;
+
+	ret = amphix_dynamixel_thread_init();
+	if (ret == 0) {
+		ret = amphix_dynamixel_thread_start();
+	}
+	if (ret < 0) {
+		LOG_WRN("Dynamixel thread did not start: %d (continuing without servo)", ret);
+	}
+}
+
 int main(void)
 {
 	struct bldc_status status;
@@ -109,6 +127,7 @@ int main(void)
 	start_imu();
 	start_baro();
 	start_mag();
+	start_dynamixel();
 
 	ret = bldc_init();
 	if (ret < 0) {

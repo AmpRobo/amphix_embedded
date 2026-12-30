@@ -82,6 +82,24 @@
 };
 
 /*
+ * Dynamixel servo on the RS-485 connector J7. There is no dir-gpios property,
+ * because the USART controls the transceiver direction (see &usart2 in the board
+ * devicetree).
+ */
+&usart2 {
+	/* Factory setting of the servo */
+	current-speed = <57600>;
+
+	dynamixel0: dynamixel0 {
+		compatible = "dynamixel-rs485";
+		servo-id = <1>;
+		reply-timeout-us = <20000>;
+		/* The USART switches to receive by itself */
+		turnaround-delay-us = <0>;
+	};
+};
+
+/*
  * Two ICM-45686 on the sensor board, J5 of controller_schematic.pdf (Rev A):
  *
  *            IMU (SPI2)      IMU2 (SPI1)

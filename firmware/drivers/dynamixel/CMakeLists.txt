@@ -8,4 +8,5 @@ zephyr_library_sources(
 	dynamixel.c
 )
 
+zephyr_library_sources_ifdef(CONFIG_AMPHIX_DYNAMIXEL_SHELL dynamixel_shell.c)
 zephyr_library_sources_ifdef(CONFIG_AMPHIX_DYNAMIXEL_THREAD dynamixel_thread.c)

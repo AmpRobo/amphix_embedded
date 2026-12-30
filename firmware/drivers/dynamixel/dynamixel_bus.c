@@ -35,6 +35,7 @@ LOG_MODULE_REGISTER(amphix_dynamixel, LOG_LEVEL_INF);
 
 struct amphix_dynamixel_config {
 	const struct device *uart;
+	/* Without a port the UART controls the transceiver direction */
 	struct gpio_dt_spec dir_gpio;
 	uint8_t servo_id;
 	uint32_t baudrate;
@@ -69,9 +70,18 @@ BUILD_ASSERT(DT_HAS_COMPAT_STATUS_OKAY(dynamixel_rs485),
 static const struct device *const amphix_dynamixel_dev =
 	DEVICE_DT_GET(AMPHIX_DYNAMIXEL_NODE);
 
+static bool amphix_dynamixel_has_dir_gpio(const struct amphix_dynamixel_config *config)
+{
+	return config->dir_gpio.port != NULL;
+}
+
 static int amphix_dynamixel_set_direction(const struct amphix_dynamixel_config *config,
 					  int value)
 {
+	if (!amphix_dynamixel_has_dir_gpio(config)) {
+		return 0;
+	}
+
 	return gpio_pin_set_dt(&config->dir_gpio, value);
 }
 
@@ -97,9 +107,10 @@ static uint32_t amphix_dynamixel_tx_time_us(const struct amphix_dynamixel_config
 	return (uint32_t)((bits + config->baudrate - 1U) / config->baudrate);
 }
 
-static const char *amphix_dynamixel_dir_mode_name(void)
+static const char *
+amphix_dynamixel_dir_mode_name(const struct amphix_dynamixel_config *config)
 {
-	return "manual-dir";
+	return amphix_dynamixel_has_dir_gpio(config) ? "manual-dir" : "uart-de";
 }
 
 static int amphix_dynamixel_wait_byte(const struct amphix_dynamixel_config *config,
@@ -138,7 +149,7 @@ static int amphix_dynamixel_receive_status(const struct amphix_dynamixel_config 
 					(unsigned int)config->servo_id,
 					(unsigned int)config->baudrate,
 					(unsigned int)config->reply_timeout_us,
-					amphix_dynamixel_dir_mode_name());
+					amphix_dynamixel_dir_mode_name(config));
 			}
 			return ret;
 		}
@@ -493,7 +504,10 @@ static int amphix_dynamixel_device_init(const struct device *dev)
 		.parity = UART_CFG_PARITY_NONE,
 		.stop_bits = UART_CFG_STOP_BITS_1,
 		.data_bits = UART_CFG_DATA_BITS_8,
-		.flow_ctrl = UART_CFG_FLOW_CTRL_NONE,
+		/* The UART drives its DE pin only in RS-485 mode */
+		.flow_ctrl = amphix_dynamixel_has_dir_gpio(config)
+				     ? UART_CFG_FLOW_CTRL_NONE
+				     : UART_CFG_FLOW_CTRL_RS485,
 	};
 	int ret;
 
@@ -502,7 +516,8 @@ static int amphix_dynamixel_device_init(const struct device *dev)
 		return -ENODEV;
 	}
 
-	if (!gpio_is_ready_dt(&config->dir_gpio)) {
+	if (amphix_dynamixel_has_dir_gpio(config) &&
+	    !gpio_is_ready_dt(&config->dir_gpio)) {
 		LOG_ERR("Dynamixel 方向 GPIO 未就绪");
 		return -ENODEV;
 	}
@@ -519,14 +534,23 @@ static int amphix_dynamixel_device_init(const struct device *dev)
 		return ret;
 	}
 
+	if (!amphix_dynamixel_has_dir_gpio(config)) {
+		LOG_INF("Dynamixel bus on %s @ %u, id=%u, dir=UART DE",
+			config->uart->name,
+			(unsigned int)config->baudrate,
+			(unsigned int)config->servo_id);
+		return 0;
+	}
+
 	ret = gpio_pin_configure_dt(&config->dir_gpio, GPIO_OUTPUT_INACTIVE);
 	if (ret < 0) {
 		return ret;
 	}
 
-	LOG_INF("Dynamixel bus on %s @ %u, dir=%s pin=%u",
+	LOG_INF("Dynamixel bus on %s @ %u, id=%u, dir=%s pin=%u",
 		config->uart->name,
 		(unsigned int)config->baudrate,
+		(unsigned int)config->servo_id,
 		config->dir_gpio.port->name,
 		(unsigned int)config->dir_gpio.pin);
 
@@ -550,7 +574,7 @@ static const struct amphix_dynamixel_driver_api amphix_dynamixel_api = {
 	static struct amphix_dynamixel_data amphix_dynamixel_data_##inst;          \
 	static const struct amphix_dynamixel_config amphix_dynamixel_config_##inst = { \
 		.uart = DEVICE_DT_GET(DT_INST_PARENT(inst)),                        \
-		.dir_gpio = GPIO_DT_SPEC_INST_GET(inst, dir_gpios),                 \
+		.dir_gpio = GPIO_DT_SPEC_INST_GET_OR(inst, dir_gpios, {0}),         \
 		.servo_id = DT_INST_PROP(inst, servo_id),                           \
 		.baudrate = DT_PROP_OR(DT_INST_PARENT(inst), current_speed,         \
 				      AMPHIX_DXL_DEFAULT_BAUDRATE),                   \
