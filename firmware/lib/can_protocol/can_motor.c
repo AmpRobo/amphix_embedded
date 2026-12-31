@@ -32,8 +32,8 @@ struct motor_job {
 #define JOB_QUEUE_LEN 8
 /* Like the thread that runs the shell commands of the motor controller */
 #define JOB_PRIO      CONFIG_AMPHIX_BLDC_THREAD_PRIORITY
-/* For bldc_detect() */
-#define JOB_STACK     5120
+/* For bldc_detect(), which also stores the result (about 1.8 KB) */
+#define JOB_STACK     7168
 
 K_MSGQ_DEFINE(motor_jobs, sizeof(struct motor_job), JOB_QUEUE_LEN, 4);
 

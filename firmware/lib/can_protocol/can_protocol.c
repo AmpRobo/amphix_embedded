@@ -20,8 +20,9 @@
 #include <zephyr/drivers/can.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/settings/settings.h>
 #include <zephyr/sys/crc.h>
+
+#include <amphix/storage.h>
 
 LOG_MODULE_REGISTER(can_protocol, CONFIG_AMPHIX_CAN_PROTOCOL_LOG_LEVEL);
 
@@ -33,8 +34,18 @@ LOG_MODULE_REGISTER(can_protocol, CONFIG_AMPHIX_CAN_PROTOCOL_LOG_LEVEL);
 /* Longest wait for the answers before the bitrate is changed */
 #define FLUSH_MS         50
 
-#define SETTING_ID      "can/id"
-#define SETTING_BITRATE "can/bitrate"
+/* Files on the external flash. Separate, so that a change of one keeps the other. */
+#define FILE_ID      "can-id"
+#define FILE_BITRATE "can-bitrate"
+#define FILE_VERSION 1U
+
+/* The external flash is formatted at the first start */
+#define STORAGE_TIMEOUT K_SECONDS(5)
+
+/* Writing a file needs about 1.8 KB */
+#define STORE_STACK_SIZE 3072
+/* Below all threads that use the CAN bus */
+#define STORE_PRIORITY   K_PRIO_PREEMPT(10)
 
 /* Bits 16 to 28 of the frame ID are 0. Bit 15 is set in reports, which are not received. */
 #define FILTER_MASK (CAN_EXT_ID_MASK & ~0x7F00U)
@@ -71,6 +82,11 @@ static uint8_t controller_id;
 static int id_filter = -1;
 static uint32_t bitrate;
 static bool started;
+
+/* Held while a file is written, so that the last change is also stored last */
+static K_MUTEX_DEFINE(store_mutex);
+static K_THREAD_STACK_DEFINE(store_stack, STORE_STACK_SIZE);
+static struct k_work_q store_queue;
 
 /* --- sending ------------------------------------------------------------- */
 
@@ -281,7 +297,19 @@ static uint8_t default_id(void)
 	return (len > 0) ? (crc32_c(0, uid, (size_t)len, true, true) & 0x7FU) : 0U;
 }
 
-static void load_settings(void)
+/* Returns true if there is a stored value. It is normal that there is none. */
+static bool load_file(const char *file, void *data, size_t len)
+{
+	const int ret = amphix_storage_config_load(file, FILE_VERSION, data, len);
+
+	if (ret < 0 && ret != -ENOENT) {
+		LOG_ERR("Reading %s failed: %d, using the default", file, ret);
+	}
+
+	return ret == 0;
+}
+
+static void load_config(void)
 {
 	uint8_t stored_id;
 	uint32_t stored_bitrate;
@@ -290,22 +318,60 @@ static void load_settings(void)
 	controller_id = default_id();
 	bitrate = DT_PROP_OR(DT_CHOSEN(zephyr_canbus), bitrate, CONFIG_CAN_DEFAULT_BITRATE);
 
-	ret = settings_subsys_init();
+	ret = amphix_storage_wait_ready(STORAGE_TIMEOUT);
 	if (ret < 0) {
-		LOG_ERR("Settings are not available: %d, using the defaults", ret);
+		LOG_ERR("The external flash does not work: %d, using the default ID and bitrate",
+			ret);
 		return;
 	}
 
-	if (settings_load_one(SETTING_ID, &stored_id, sizeof(stored_id)) == sizeof(stored_id) &&
-	    stored_id != CAN_ID_ALL) {
+	if (load_file(FILE_ID, &stored_id, sizeof(stored_id)) && stored_id != CAN_ID_ALL) {
 		controller_id = stored_id;
 	}
-	if (settings_load_one(SETTING_BITRATE, &stored_bitrate, sizeof(stored_bitrate)) ==
-		    sizeof(stored_bitrate) &&
+	if (load_file(FILE_BITRATE, &stored_bitrate, sizeof(stored_bitrate)) &&
 	    bitrate_valid(stored_bitrate)) {
 		bitrate = stored_bitrate;
 	}
 }
+
+static int store_id(void)
+{
+	uint8_t value;
+	int ret;
+
+	k_mutex_lock(&store_mutex, K_FOREVER);
+	value = controller_id;
+	ret = amphix_storage_config_save(FILE_ID, FILE_VERSION, &value, sizeof(value));
+	k_mutex_unlock(&store_mutex);
+
+	return ret;
+}
+
+static int store_bitrate(void)
+{
+	uint32_t value;
+	int ret;
+
+	k_mutex_lock(&store_mutex, K_FOREVER);
+	value = bitrate;
+	ret = amphix_storage_config_save(FILE_BITRATE, FILE_VERSION, &value, sizeof(value));
+	k_mutex_unlock(&store_mutex);
+
+	return ret;
+}
+
+static void store_bitrate_handler(struct k_work *work)
+{
+	const int ret = store_bitrate();
+
+	ARG_UNUSED(work);
+
+	if (ret < 0) {
+		LOG_ERR("Storing the bitrate failed: %d", ret);
+	}
+}
+
+static K_WORK_DEFINE(store_bitrate_work, store_bitrate_handler);
 
 uint8_t can_protocol_get_id(void)
 {
@@ -334,12 +400,12 @@ int can_protocol_set_id(uint8_t id)
 		can_remove_rx_filter(can_dev, id_filter);
 		id_filter = filter;
 		controller_id = id;
-		ret = settings_save_one(SETTING_ID, &id, sizeof(id));
+		ret = 0;
 	}
 
 	k_mutex_unlock(&config_mutex);
 
-	return ret;
+	return (ret == 0) ? store_id() : ret;
 }
 
 uint32_t can_protocol_get_bitrate(void)
@@ -347,7 +413,8 @@ uint32_t can_protocol_get_bitrate(void)
 	return bitrate;
 }
 
-int can_protocol_set_bitrate(uint32_t value, uint32_t pause_ms)
+/* Does not store the bitrate */
+static int change_bitrate(uint32_t value, uint32_t pause_ms)
 {
 	int start_ret;
 	int ret;
@@ -373,14 +440,16 @@ int can_protocol_set_bitrate(uint32_t value, uint32_t pause_ms)
 	/* With the previous bitrate after an error */
 	start_ret = can_start(can_dev);
 
-	if (ret == 0) {
-		ret = (start_ret == 0) ? settings_save_one(SETTING_BITRATE, &value, sizeof(value))
-				       : start_ret;
-	}
-
 	k_mutex_unlock(&config_mutex);
 
-	return ret;
+	return (ret == 0) ? start_ret : ret;
+}
+
+int can_protocol_set_bitrate(uint32_t value, uint32_t pause_ms)
+{
+	const int ret = change_bitrate(value, pause_ms);
+
+	return (ret == 0) ? store_bitrate() : ret;
 }
 
 /* --- system module ------------------------------------------------------- */
@@ -411,11 +480,13 @@ static int system_command(uint8_t n, const uint8_t *data, uint8_t len)
 		/* Now, because the host may not use the new bitrate yet after the change */
 		can_module_answer(CAN_CMD_SET_BITRATE, 0);
 		/* May block this thread, because no frames arrive during the pause */
-		ret = can_protocol_set_bitrate(new_bitrate, sys_get_be16(&data[2]));
+		ret = change_bitrate(new_bitrate, sys_get_be16(&data[2]));
 		if (ret < 0) {
 			LOG_ERR("Changing the bitrate to %u failed: %d", new_bitrate, ret);
 		} else {
 			LOG_INF("Bitrate changed to %u", new_bitrate);
+			/* This thread must not wait for the flash */
+			(void)k_work_submit_to_queue(&store_queue, &store_bitrate_work);
 		}
 		return CAN_ANSWER_LATER;
 
@@ -479,6 +550,7 @@ static int start_can(void)
 
 int amphix_can_protocol_init(void)
 {
+	static const struct k_work_queue_config store_config = {.name = "can_store"};
 	int ret;
 
 	if (started) {
@@ -489,7 +561,7 @@ int amphix_can_protocol_init(void)
 		return -ENODEV;
 	}
 
-	load_settings();
+	load_config();
 
 	STRUCT_SECTION_FOREACH(can_module, module) {
 		__ASSERT(modules[module->number] == NULL, "module number %u is used twice",
@@ -506,6 +578,8 @@ int amphix_can_protocol_init(void)
 	}
 	started = true;
 
+	k_work_queue_start(&store_queue, store_stack, K_THREAD_STACK_SIZEOF(store_stack),
+			   STORE_PRIORITY, &store_config);
 	k_thread_create(&rx_thread, rx_stack, K_THREAD_STACK_SIZEOF(rx_stack), rx_thread_entry,
 			NULL, NULL, NULL, CONFIG_AMPHIX_CAN_PROTOCOL_RX_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&rx_thread, "can_rx");

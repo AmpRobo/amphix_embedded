@@ -255,6 +255,9 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		terminal_printf("State       : %s", !mc_interface_is_enabled() ? "disabled" :
 				motor_hold_active() ? "held" :
 				mc_interface_get_state() == MC_STATE_RUNNING ? "running" : "enabled, off");
+		if (bldc_storage_problem() != NULL) {
+			terminal_printf("Locked      : %s", bldc_storage_problem());
+		}
 		terminal_printf("Fault       : %s", mc_interface_fault_to_string(mc_interface_get_fault()));
 		terminal_printf("Supply      : %.2f V", (double)mc_interface_get_input_voltage_filtered());
 		terminal_printf("Motor       : %.2f A", (double)mc_interface_get_tot_current_filtered());
@@ -268,6 +271,7 @@ __attribute__((section(".text2"))) static void run_command(int argc, char **argv
 		mc_configuration *mcconf = mempools_alloc_mcconf();
 		memset(mcconf, 0, sizeof(*mcconf));
 		conf_defaults_set_mcconf(mcconf);
+		bldc_storage_replace_mcconf();
 		if (conf_general_store_mc_configuration(mcconf, mc_interface_get_motor_thread() == 2)) {
 			mc_interface_set_configuration(mcconf);
 			terminal_printf("Motor configuration reset. Run the motor detection again.");

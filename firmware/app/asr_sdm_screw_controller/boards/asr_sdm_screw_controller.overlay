@@ -79,6 +79,43 @@
 		fet-ntc = <10000 3450 10000>;
 		fet-ntc-high-side;
 	};
+
+	/* File systems on the external flash, mounted by firmware/lib/storage */
+	fstab {
+		compatible = "zephyr,fstab";
+
+		storage_config_fs: storage-config-fs {
+			compatible = "zephyr,fstab,littlefs";
+			mount-point = "/config";
+			partition = <&ext_config_partition>;
+			/* The storage library formats it at the first start */
+			no-format;
+			read-size = <16>;
+			prog-size = <16>;
+			cache-size = <256>;
+			lookahead-size = <32>; /* 1 bit per 4 KB block */
+			block-cycles = <512>;
+		};
+
+		storage_log_fs: storage-log-fs {
+			compatible = "zephyr,fstab,littlefs";
+			mount-point = "/log";
+			partition = <&ext_log_partition>;
+			read-size = <16>;
+			prog-size = <16>;
+			cache-size = <256>;
+			lookahead-size = <480>; /* 1 bit per 4 KB block */
+			block-cycles = <512>;
+		};
+	};
+};
+
+/*
+ * Initialized by the storage thread. At boot the flash driver would wait forever
+ * for a flash that does not answer, and the motor control would not start.
+ */
+&ext_flash {
+	zephyr,deferred-init;
 };
 
 /*

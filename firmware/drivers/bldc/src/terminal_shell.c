@@ -37,7 +37,8 @@ static K_MUTEX_DEFINE(m_print_mtx);
 /* The motor is held off with a fault, which has to be renewed before it expires */
 #define STOP_PERIOD K_MSEC(10)
 
-static THD_WORKING_AREA(m_command_wa, 3000);
+/* The motor detection also stores the result, this needs about 1.8 KB */
+static THD_WORKING_AREA(m_command_wa, 4000);
 static thread_t *m_command_tp;
 static char m_command[CONFIG_SHELL_CMD_BUFF_SIZE];
 /* Shell that waits for the output, NULL while no command runs */
@@ -70,6 +71,8 @@ static int enable(const struct shell *sh)
 		shell_print(sh, "Motor control enabled");
 	} else if (ret == -EPERM) {
 		shell_error(sh, "The gate driver is locked (CONFIG_AMPHIX_BLDC_GATE_DRIVER_ENABLE=n)");
+	} else if (ret == -EIO) {
+		shell_error(sh, "Motor control is locked. %s", bldc_storage_problem());
 	} else {
 		shell_error(sh, "The aborted motor detection has not ended yet, try again");
 	}

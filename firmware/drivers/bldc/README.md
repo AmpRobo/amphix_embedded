@@ -27,7 +27,7 @@ bldc/
     ├── timeout.c        # 指令超时和 IWDG1 看门狗（40 ms）
     ├── motor/           # FOC、观测器、电流/速度/位置环、虚拟电机
     ├── hw/              # PWM、ADC 采样、门驱动、硬件上限和默认值（hw_asr_h7.*）
-    ├── config/          # 默认参数、参数存储（ZMS）、参数辨识
+    ├── config/          # 默认参数、参数存储（外部 Flash）、参数辨识
     ├── platform/        # 线程、事件到 Zephyr 的适配层
     └── app/ driver/ util/
 ```
@@ -70,14 +70,18 @@ ADC 通道写在 `src/hw/hw_asr_h7.c` 里，改引脚时要同时改这个文件
 
 ```c
 #include <amphix/bldc.h>
+#include <amphix/storage.h>
 
-bldc_init();                /* 阻塞，最长约 15 s（等待电压稳定并测零偏） */
+amphix_storage_start();     /* 电机参数存在外部 Flash 中 */
+bldc_init();                /* 阻塞，最长约 20 s（等待外部 Flash、电压稳定并测零偏） */
 bldc_enable();              /* 允许驱动电机，上电后默认是禁用的 */
 bldc_set_erpm(3000.0f);     /* 要周期性调用，默认 1 s 没有新指令就释放电机 */
 bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() */
 ```
 
 `prj.conf` 需要的选项见 `firmware/app/asr_sdm_screw_controller/prj.conf`。
+
+电机参数保存在外部 Flash 的 `/config/bldc-motor`，说明见 [应用 README](../../app/asr_sdm_screw_controller/README.md#外部-flash配置文件和日志)。
 
 ### shell 命令
 
@@ -89,7 +93,7 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 | `bldc disable` | 停止电机控制：立即关断输出，并忽略所有驱动指令，直到 `bldc enable` |
 | `bldc hold [A]` | 刹停并抱死电机，直到 `bldc stop`。默认 0.2 A |
 | `bldc stop` | 释放电机，并中止正在运行的命令。电机控制仍是启用状态 |
-| `bldc status` | 是否启用、电压、电流、转速、温度、当前故障 |
+| `bldc status` | 是否启用、是否因参数出错而锁定、电压、电流、转速、温度、当前故障 |
 | `bldc faults` | 上电以来的故障记录 |
 | `bldc hw_status` | 固件版本、电流零偏、量程、死区 |
 | `bldc foc_detect_apply_all <W>` | 辨识电机参数并保存。参数是允许的电机发热功率，**电机会转动** |
@@ -121,6 +125,17 @@ bldc_disable();             /* 停止电机控制，直到再次 bldc_enable() *
 没有命令在运行时，`bldc stop` 只屏蔽新指令 1 s，之后仍可用 CAN 或代码驱动电机。要一直停止，请用 `bldc disable`。
 
 电流限制、开环转速和低压限流可以用 `amphix/bldc.h` 中的函数在线修改，并用 `bldc_store_config()` 保存。PID、限温等其他参数不能在线修改，要改 `src/hw/hw_asr_h7.h` 中的默认值（可用的名称见 `src/motor/mcconf_default.h` 和 `src/app/appconf_default.h`）。Flash 中已有参数时，默认值要执行 `bldc motor_conf_reset` 后才生效。
+
+### 电机参数读取出错
+
+外部 Flash 不工作，或电机参数文件损坏、版本不符时，控制器用默认参数启动，**并拒绝使能电机**，`bldc enable`、CAN 命令 `10` 和 `bldc_enable()`（返回 `-EIO`）都一样。shell、CAN 和测量仍可使用，但外部 Flash 不工作时 CAN 的 ID 和波特率也是默认值。`bldc status` 的 `Locked` 一行显示原因。
+
+| 原因 | 处理 |
+| --- | --- |
+| 外部 Flash 不工作 | 用 `storage status` 检查，修复后重启 |
+| 电机参数读不出 | 先重启再试。仍然出错时执行 `bldc motor_conf_reset`，然后重新辨识电机参数 |
+
+执行 `bldc motor_conf_reset` 之前，其他保存命令（例如 `bldc_store_config()` 和 CAN 命令 `1F`）会失败，以免用默认值覆盖读不出的文件并解除锁定。
 
 ### CAN
 
