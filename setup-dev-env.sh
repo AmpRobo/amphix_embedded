@@ -6,10 +6,13 @@
 # Commands:
 #   zephyr-setup   Install the Zephyr workspace, west modules and SDK:
 #                  apt deps (optional), venv (west), clone/update the repos
-#                  pinned in REPOS below, west init/update, Zephyr Python
+#                  in REPOS below (latest Zephyr release), west init/update, Zephyr Python
 #                  requirements, west zephyr-export, latest sdk-ng SDK (or --sdk-version),
 #                  checksum verify (archive deleted after extraction), then
 #                  <workspace>/env.sh. Linux + apt only.
+#   zephyr-update  Switch an installed workspace to the latest Zephyr release
+#                  (highest vX.Y.Z tag), then west update, Python requirements,
+#                  and a new SDK only if the release needs one.
 #
 # Safe to re-run.
 
@@ -19,12 +22,14 @@
 # @description apt uses sudo: the app asks for the password. Afterwards run: source .venv/bin/activate && source zephyr_sdk/env.sh
 #
 # @command zephyr-setup "Install Zephyr workspace + SDK" -- Venv, west workspace, Zephyr requirements, SDK and zephyr_sdk/env.sh
+# @command zephyr-update "Update Zephyr to the latest release" -- Switches the installed workspace to the newest vX.Y.Z tag and updates modules, Python requirements and, if needed, the SDK
 #
+# @option check         bool   "Only check"             false        for:zephyr-update arg:--check -- Show the installed and the latest version, change nothing
 # @option skip_apt      bool   "Skip apt packages"      false        for:zephyr-setup arg:--skip-apt -- Use when the system dependencies are already installed (no sudo needed)
-# @option zephyr_ref    string "Zephyr git ref"                      for:zephyr-setup arg:--zephyr-ref -- Branch or tag, e.g. main or v4.3.0; empty = version pinned in REPOS in this script
+# @option zephyr_ref    string "Zephyr git ref"                      for:zephyr-setup arg:--zephyr-ref -- Branch or tag, e.g. main or v4.3.0; empty = version in REPOS in this script (latest release)
 # @option sdk_version   string "Zephyr SDK version"                  for:zephyr-setup arg:--sdk-version -- e.g. 0.17.0; empty = latest sdk-ng release on GitHub
-# @option workspace_dir string "Workspace directory"    zephyr_sdk    for:zephyr-setup arg:--workspace-dir -- Relative to the repository root
-# @option venv_dir      string "Python venv directory"  .venv        for:zephyr-setup arg:--venv-dir -- Relative to the repository root
+# @option workspace_dir string "Workspace directory"    zephyr_sdk    for:zephyr-setup|zephyr-update arg:--workspace-dir -- Relative to the repository root
+# @option venv_dir      string "Python venv directory"  .venv        for:zephyr-setup|zephyr-update arg:--venv-dir -- Relative to the repository root
 
 set -Eeuo pipefail
 
@@ -34,11 +39,12 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Version control of the external repositories, cloned into the workspace.
 # One entry per repository: "name|url|version|path"
-#   version  branch or tag (e.g. main, v4.3.0); --zephyr-ref overrides it for zephyr
+#   version  branch or tag (e.g. main, v4.3.0), or 'latest' for the latest release
+#            (highest vX.Y.Z tag); --zephyr-ref overrides it for zephyr
 #   path     relative to the workspace directory
 # The 'zephyr' entry is required.
 REPOS=(
-  "zephyr|https://github.com/zephyrproject-rtos/zephyr.git|main|zephyr"
+  "zephyr|https://github.com/zephyrproject-rtos/zephyr.git|latest|zephyr"
 )
 
 DEFAULT_WORKSPACE_DIR="zephyr_sdk"
@@ -126,6 +132,7 @@ Usage: ./setup-dev-env.sh <command> [options]
 
 Commands:
   zephyr-setup   Install the Zephyr workspace, west modules and SDK
+  zephyr-update  Update the installed Zephyr to the latest release
 
 Run './setup-dev-env.sh <command> --help' for the options of a command.
 EOF
@@ -144,12 +151,32 @@ Options:
                          Default: latest published sdk-ng release (from GitHub).
   --skip-apt             Skip apt dependency installation.
   --zephyr-ref REF       Git ref for the zephyr repository (branch or tag), e.g.
-                         main or v4.3.0. Overrides the version pinned in
-                         REPOS in this script. Default: use REPOS.
+                         main or v4.3.0. Overrides the version in REPOS in
+                         this script, which is the latest release.
   -h, --help             Show this help
 
 Relative paths are resolved against the repository root (${ROOT}).
 Set GITHUB_TOKEN (or GH_TOKEN) if the GitHub API rate-limits the SDK lookup.
+EOF
+}
+
+usage_zephyr_update() {
+  cat <<EOF
+Usage: ./setup-dev-env.sh zephyr-update [options]
+
+Switch an installed Zephyr workspace to the latest Zephyr release, which is the
+highest vX.Y.Z tag (no release candidates). Also updates the west modules and the
+Python requirements, and installs another SDK if the release needs a newer one.
+Stops if tracked files of the Zephyr repository have local changes.
+
+Options:
+  --check                Show the installed and the latest version, change nothing.
+  --workspace-dir DIR    Zephyr workspace directory (default: ${DEFAULT_WORKSPACE_DIR})
+  --venv-dir DIR         Python venv directory (default: ${DEFAULT_VENV_DIR})
+  -h, --help             Show this help
+
+Relative paths are resolved against the repository root (${ROOT}).
+Use 'zephyr-setup --zephyr-ref REF' for a specific version.
 EOF
 }
 
@@ -185,6 +212,28 @@ ensure_venv() {
   run "$VENV_PYTHON" -m pip install --upgrade pip
   run "$VENV_PIP" install west
   ok "venv ready (west)"
+}
+
+# Resolve the latest release of a repository, the highest vX.Y.Z tag. Reads the
+# tags with git, not the GitHub API, so there is no rate limit. Like sync_repo, an
+# existing clone is asked for its 'origin', which may be a mirror.
+# Sets RELEASE_TAG and RELEASE_COMMIT.
+fetch_latest_release() {
+  local name="$1" url="$2" repo_dir="$3" refs
+  if [[ -d "$repo_dir/.git" ]]; then
+    url="$(git -C "$repo_dir" remote get-url origin)"
+  fi
+  refs="$(git ls-remote --tags "$url" 'v*')" || die "Failed to read the $name tags from $url."
+
+  # Only vX.Y.Z, so no release candidates.
+  RELEASE_TAG="$(sed -nE 's#^.*[[:space:]]refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<<"$refs" | sort -V | tail -n 1)"
+  [[ -n "$RELEASE_TAG" ]] || die "No $name release tag (vX.Y.Z) found in $url."
+
+  # An annotated tag has a second line, "<tag>^{}", with the commit it points to.
+  RELEASE_COMMIT="$(awk -v ref="refs/tags/$RELEASE_TAG" '
+    $2 == ref && commit == "" { commit = $1 }
+    $2 == ref "^{}"           { commit = $1 }
+    END                       { print commit }' <<<"$refs")"
 }
 
 sync_repo() {
@@ -356,7 +405,7 @@ write_env_sh() {
 
   cat >"$env_sh" <<EOF
 #!/usr/bin/env bash
-# Generated by setup-dev-env.sh zephyr-setup. Source this file in your shell.
+# Generated by setup-dev-env.sh. Source this file in your shell.
 SCRIPT_DIR="\$(cd -- "\$(dirname -- "\${BASH_SOURCE[0]}")" && pwd)"
 
 export ZEPHYR_BASE="\${SCRIPT_DIR}/zephyr"
@@ -368,7 +417,61 @@ EOF
   ENV_SH="$env_sh"
 }
 
+# ------------------------------------------------------------------ zephyr-update steps
+
+# Print the version of a Zephyr checkout, e.g. 4.5.0, 4.5.99 or 4.6.0-rc1.
+zephyr_version() {
+  awk -F ' *= *' '
+    { v[$1] = $2 }
+    END {
+      printf "%s.%s.%s", v["VERSION_MAJOR"], v["VERSION_MINOR"], v["PATCHLEVEL"]
+      if (v["EXTRAVERSION"] != "") printf "-%s", v["EXTRAVERSION"]
+      print ""
+    }' "$1/VERSION"
+}
+
+checkout_zephyr_release() {
+  local repo_dir="$1" tag="$2" depth=()
+
+  # Only for a shallow clone: it would cut off the history of a full one.
+  if [[ "$(git -C "$repo_dir" rev-parse --is-shallow-repository)" == true ]]; then
+    depth=(--depth 1)
+  fi
+  run git -C "$repo_dir" fetch "${depth[@]}" --no-tags origin "+refs/tags/$tag:refs/tags/$tag"
+  run git -C "$repo_dir" -c advice.detachedHead=false checkout --detach "refs/tags/$tag"
+}
+
+# Keep the SDK that env.sh points to, unless the Zephyr release needs a newer one.
+update_sdk() {
+  local workspace_dir="$1" zephyr_repo_dir="$2" venv_dir="$3"
+  local env_sh="$workspace_dir/env.sh" needed current_dir="" current=""
+
+  [[ -f "$zephyr_repo_dir/SDK_VERSION" ]] || die "Not found: $zephyr_repo_dir/SDK_VERSION"
+  needed="$(tr -d '[:space:]' <"$zephyr_repo_dir/SDK_VERSION")"
+
+  if [[ -f "$env_sh" ]]; then
+    # shellcheck disable=SC1090
+    current_dir="$(source "$env_sh" && printf '%s' "${ZEPHYR_SDK_INSTALL_DIR:-}")"
+    current="${current_dir##*/zephyr-sdk-}"
+  fi
+
+  if [[ -d "$current_dir" && "$(printf '%s\n' "$needed" "$current" | sort -V | tail -n 1)" == "$current" ]]; then
+    step "Zephyr SDK"
+    ok "Keeping SDK $current (this release needs $needed)"
+    return 0
+  fi
+
+  install_sdk "$workspace_dir" "$needed"
+  write_env_sh "$workspace_dir" "$SDK_DIR" "$venv_dir"
+  ok "Wrote $ENV_SH"
+  if [[ -d "$current_dir" ]]; then
+    warn "The previous SDK is no longer used and can be deleted: $current_dir"
+  fi
+}
+
 # ------------------------------------------------------------------ commands
+
+need_value() { [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value (see --help)"; }
 
 cmd_zephyr_setup() {
   local workspace_dir="$DEFAULT_WORKSPACE_DIR"
@@ -377,7 +480,6 @@ cmd_zephyr_setup() {
   local zephyr_ref=""
   local skip_apt=0
 
-  need_value() { [[ $# -ge 2 && -n "$2" ]] || die "$1 needs a value (see --help)"; }
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --workspace-dir)   need_value "$@"; workspace_dir="$2"; shift ;;
@@ -418,6 +520,11 @@ cmd_zephyr_setup() {
     if [[ "$name" == zephyr && -n "$zephyr_ref" ]]; then
       version="$zephyr_ref"
     fi
+    if [[ "$version" == latest ]]; then
+      fetch_latest_release "$name" "$url" "$workspace_dir/$path"
+      version="$RELEASE_TAG"
+      echo "$name (latest release): $version"
+    fi
     sync_repo "$workspace_dir" "$name" "$url" "$version" "$path"
     if [[ "$name" == zephyr ]]; then
       zephyr_repo_dir="$workspace_dir/$path"
@@ -443,6 +550,90 @@ Next commands:
 EOF
 }
 
+cmd_zephyr_update() {
+  local workspace_dir="$DEFAULT_WORKSPACE_DIR"
+  local venv_dir="$DEFAULT_VENV_DIR"
+  local check=0
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --check)           check=1 ;;
+      --workspace-dir)   need_value "$@"; workspace_dir="$2"; shift ;;
+      --workspace-dir=*) workspace_dir="${1#*=}" ;;
+      --venv-dir)        need_value "$@"; venv_dir="$2"; shift ;;
+      --venv-dir=*)      venv_dir="${1#*=}" ;;
+      -h|--help)         usage_zephyr_update; return 0 ;;
+      *)                 usage_zephyr_update >&2; die "Unknown option for zephyr-update: $1" ;;
+    esac
+    shift
+  done
+
+  workspace_dir="$(abs_path "$workspace_dir")"
+  venv_dir="$(abs_path "$venv_dir")"
+  cd "$ROOT"
+
+  local zephyr_repo_dir="" zephyr_url="" setup_version="" entry name url version path
+  for entry in "${REPOS[@]}"; do
+    IFS='|' read -r name url version path <<<"$entry"
+    if [[ "$name" == zephyr ]]; then
+      zephyr_repo_dir="$workspace_dir/$path"
+      zephyr_url="$url"
+      setup_version="$version"
+    fi
+  done
+  [[ -n "$zephyr_repo_dir" ]] || die "REPOS must contain a 'zephyr' entry."
+  [[ -d "$zephyr_repo_dir/.git" ]] ||
+    die "No Zephyr repository in $zephyr_repo_dir. Run zephyr-setup first, or give the location with --workspace-dir."
+
+  step "Zephyr release"
+  local head installed
+  head="$(git -C "$zephyr_repo_dir" rev-parse HEAD)"
+  installed="$(zephyr_version "$zephyr_repo_dir") (${head:0:12})"
+  fetch_latest_release zephyr "$zephyr_url" "$zephyr_repo_dir"
+  echo "Installed: $installed"
+  echo "Latest:    ${RELEASE_TAG#v} (${RELEASE_COMMIT:0:12})"
+
+  if ((check)); then
+    if [[ "$head" == "$RELEASE_COMMIT" ]]; then
+      ok "Zephyr is up to date"
+    else
+      warn "Not on the latest release. Run zephyr-update without --check to switch to $RELEASE_TAG."
+    fi
+    return 0
+  fi
+
+  if [[ "$head" == "$RELEASE_COMMIT" ]]; then
+    # Go on, the last run may have stopped before the modules were updated.
+    ok "Already on $RELEASE_TAG, checking the rest of the workspace"
+  else
+    if [[ -n "$(git -C "$zephyr_repo_dir" status --porcelain --untracked-files=no)" ]]; then
+      git -C "$zephyr_repo_dir" status --short --untracked-files=no >&2
+      die "The Zephyr repository has local changes. Commit or stash them first: $zephyr_repo_dir"
+    fi
+    checkout_zephyr_release "$zephyr_repo_dir" "$RELEASE_TAG"
+    ok "Switched from $installed to $RELEASE_TAG"
+  fi
+
+  ensure_venv "$venv_dir"
+  setup_west "$workspace_dir" "$zephyr_repo_dir"
+  install_zephyr_python_requirements "$zephyr_repo_dir"
+  west_zephyr_export "$workspace_dir"
+  update_sdk "$workspace_dir" "$zephyr_repo_dir" "$venv_dir"
+
+  if [[ "$setup_version" != latest && "$setup_version" != "$RELEASE_TAG" ]]; then
+    echo
+    warn "REPOS in setup-dev-env.sh says '$setup_version', so zephyr-setup would switch back to that."
+  fi
+
+  cat <<EOF
+
+Zephyr $RELEASE_TAG is ready.
+Load the environment again and do a clean build (west build -p always ...):
+  source ${venv_dir}/bin/activate
+  source ${workspace_dir}/env.sh
+EOF
+}
+
 # ------------------------------------------------------------------ main
 
 main() {
@@ -454,9 +645,10 @@ main() {
   local command="$1"
   shift
   case "$command" in
-    zephyr-setup) cmd_zephyr_setup "$@" ;;
-    -h|--help)    usage ;;
-    *)            usage >&2; die "Unknown command: $command" ;;
+    zephyr-setup)  cmd_zephyr_setup "$@" ;;
+    zephyr-update) cmd_zephyr_update "$@" ;;
+    -h|--help)     usage ;;
+    *)             usage >&2; die "Unknown command: $command" ;;
   esac
 }
 

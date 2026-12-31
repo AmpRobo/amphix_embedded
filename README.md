@@ -24,7 +24,7 @@ cd amphix_embedded
 
 | 选项 | 说明 | 默认值 |
 | --- | --- | --- |
-| `--zephyr-ref REF` | Zephyr 的分支或 tag，如 `v4.5.0` | `REPOS` 中的版本（`main`） |
+| `--zephyr-ref REF` | Zephyr 的分支或 tag，如 `main`、`v4.5.0` | `REPOS` 中的版本（`latest`，即最新正式版） |
 | `--sdk-version VER` | 固定 Zephyr SDK 版本，如 `1.0.1` | GitHub 上最新的 sdk-ng 版本 |
 | `--workspace-dir DIR` | west 工作区目录 | `zephyr_sdk` |
 | `--venv-dir DIR` | Python 虚拟环境目录 | `.venv` |
@@ -48,6 +48,23 @@ cd amphix_embedded
 6. 执行 `west zephyr-export`（依赖上一步的 Python 包，必须放在它之后）
 7. 下载 Zephyr SDK，校验 sha256，解压后**自动删除压缩包**（约 2 GB），并安装 `arm-zephyr-eabi` 工具链和 host tools
 8. 生成环境脚本 `<workspace>/env.sh`
+
+### 更新 Zephyr
+
+把已安装的 Zephyr 切换到最新的正式版（最大的 `vX.Y.Z` tag，不含 rc）：
+
+```sh
+./setup-dev-env.sh zephyr-update --check   # 只查看当前版本和最新版本，不做修改
+./setup-dev-env.sh zephyr-update
+```
+
+它会同时更新 west 模块和 Python 依赖。只有新版本需要更高版本的 SDK 时才会下载 SDK。如果安装时改过 `--workspace-dir` 或 `--venv-dir`，这里要传同样的值。
+
+- Zephyr 仓库里有未提交的本地修改时，脚本会停止，不会覆盖它们。
+- 中途失败（例如网络中断）时，重新运行即可继续。
+- 更新后要重新 `source` 环境脚本，并用 `west build -p always` 完整编译。
+- `zephyr-setup` 默认也安装最新正式版，但它会丢弃 Zephyr 仓库里的本地修改，所以已经装好的环境请用 `zephyr-update`。
+- 要让所有电脑固定使用同一个版本，请把 `REPOS` 中的 `latest` 改成具体的 tag 并提交。
 
 ### 注意事项
 

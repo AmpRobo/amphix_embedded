@@ -7,8 +7,10 @@ config AMPHIX_CAN_PROTOCOL
 	default n
 	depends on CAN && AMPHIX_STORAGE
 	depends on $(dt_chosen_enabled,$(DT_CHOSEN_CANBUS))
+	# Not "select": together with the dependency on AMPHIX_STORAGE that is a
+	# dependency loop with the Kconfig files of Zephyr main (4.5.99)
+	depends on HWINFO
 	select CRC
-	select HWINFO
 	help
 	  Control and status of all functions of the board over CAN, see
 	  lib/can_protocol/CAN_PROTOCOL.md. It contains a module for each of these
