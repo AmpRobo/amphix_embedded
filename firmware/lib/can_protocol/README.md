@@ -19,9 +19,9 @@
 
 ## 使用
 
-`prj.conf` 中需要 `CONFIG_CAN=y`、`CONFIG_SETTINGS=y` 和 `CONFIG_AMPHIX_CAN_PROTOCOL=y`。ID 和波特率用 Zephyr settings 保存，键名是 `can/id` 和 `can/bitrate`，设备树要指定 `zephyr,settings-partition`。
+`prj.conf` 中需要 `CONFIG_CAN=y`、`CONFIG_AMPHIX_STORAGE=y` 和 `CONFIG_AMPHIX_CAN_PROTOCOL=y`。ID 和波特率用 [storage 库](../storage)保存在外部 Flash 的 `/config/can-id` 和 `/config/can-bitrate`，读取出错时使用默认值。
 
-在应用中调用一次 `amphix_can_protocol_init()`。可以在驱动启动之前调用，驱动没有就绪时命令不执行，应答“没有就绪”。
+在应用中先调用 `amphix_storage_start()`，再调用一次 `amphix_can_protocol_init()`，它最多等待外部 Flash 5 s。可以在驱动启动之前调用，驱动没有就绪时命令不执行，应答“没有就绪”。
 
 ## 线程
 
@@ -31,6 +31,7 @@
 | `can_motor` | 7 | 电机参数、保存和参数辨识，执行完再应答，会阻塞几秒到几十秒 |
 | `can_report` | 8 | 发送应答和报告，总线忙时会等待 |
 | `can_servo` | 9 | 舵机读写，执行完再应答，每次几到几十毫秒 |
+| `can_store` | 10 | 保存用 CAN 命令修改的波特率，不让 `can_rx` 等待 Flash |
 
 ## 增加模块
 

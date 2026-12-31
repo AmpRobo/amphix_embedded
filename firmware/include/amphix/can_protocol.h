@@ -127,6 +127,9 @@ extern "C" {
  * not been started yet are answered with CAN_RESULT_NOT_READY, so this can be called
  * before the drivers start.
  *
+ * Call it after amphix_storage_start(). It waits up to 5 s for the external flash, where
+ * the ID and the bitrate are stored. If they cannot be read, the defaults are used.
+ *
  * @return 0 on success, -EALREADY if already started, another negative errno if the CAN
  *         controller did not start.
  */

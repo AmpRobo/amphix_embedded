@@ -7,5 +7,6 @@ rsource "comm/Kconfig"
 rsource "fusion/Kconfig"
 rsource "interface/Kconfig"
 rsource "monitor/Kconfig"
+rsource "storage/Kconfig"
 
 endmenu

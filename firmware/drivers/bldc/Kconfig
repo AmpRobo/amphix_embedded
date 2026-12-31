@@ -7,6 +7,7 @@ config AMPHIX_BLDC
 	depends on !ADC
 	depends on CPU_HAS_FPU && FPU
 	depends on GPIO && PINCTRL
+	depends on AMPHIX_STORAGE
 	depends on FLASH && FLASH_MAP && ZMS
 	select FPU_SHARING
 	select EVENTS
